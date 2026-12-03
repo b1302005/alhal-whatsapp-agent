@@ -15,7 +15,9 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
 - الموديل المقترح للـ agent node: `claude-sonnet-5-5` → provider_model_id `1caa3ea4-b319-462b-abae-025bcfdd8cf1`.
 - شكل function tool في agent config: `flow_agent_function_tools: [{name, description, function_slug, input_schema}]`. الـ function تاخذ `body.input` + `execution_context.context.phone_number`.
 - Skills مركبة: automate-whatsapp, integrate-whatsapp, observe-whatsapp (في `/home/user/.claude/skills/`).
-- ما انعمل في Kapso: لا workflow ولا function للحين.
+- Workflow منشور: «موظف الواتساب - الحل السريع» id `bd95a63e-4abf-4a27-bb57-3318a1465c1e` (slug `alhal-customer-agent`): start → agent (sonnet-5-5، temp 0.3، debounce 4s). Trigger inbound_message على الـ Sandbox id `3a2a37f4-53ce-446d-8d17-e27b615f95b6`.
+- الـ system_prompt = مقدمة «تعليمات التشغيل» (مرحلة تجريبية، [ ] = غير محسوم → تحويل) + `prompt.md`. لتحديثه: عدّل prompt.md وأعد بناء الـ config بنفس الطريقة ثم update_workflow + publish_workflow.
+- ما فيه function في Kapso للحين.
 
 ## Google Sheet
 - «الحل السريع لخدمات التنظيف» id `1QYnAhRYsJxpzAboldls2vwTOMsRhUcGxfYLfdJPyjXE` (مرجّح إنه حق AppSheet، ما تأكدنا).
@@ -39,5 +41,5 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
 قائمة أرقام «مط» وأسعارها، أقل ساعات تحت 4، هل الـ 30 للحجز ولا للعاملة، خصم الـ 3 أيام (تلقائي ولا تحويل)، سعر المواد، آخر وقت بداية، لمن التحويل (رقم)، برا أبوظبي، الدفع والإلغاء.
 
 ## الخطوة الجاية
-1. نحط البرومبت في workflow على Kapso (start → agent، trigger inbound_message على الـ Sandbox) ونجرب بدون Sheet.
+1. ✅ البرومبت على Kapso. المالك يجرب من جواله ويعطي ملاحظات.
 2. بعدها: Service Account + AvailableSlots + deploy للـ function وربطها كأدوات.
