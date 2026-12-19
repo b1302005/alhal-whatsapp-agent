@@ -57,3 +57,19 @@ Please check the BotBookings tab in the bot sheet.
 | {{4}} | Customer is travelling |
 
 {{1}} is one of: `Booking cancelled`, `Booking change request`, `Customer needs attention`. {{4}} is written by the bot and may be in Arabic.
+
+## 3) Customer notice (Marketing, sent from the bot number to existing customers)
+
+- Name: `booking_number_notice`
+- Category: Marketing
+- Language: Arabic (`ar`)
+- Meta id 1868072211022333, submitted 19/12/2026
+- Body (no variables):
+
+```
+السلام عليكم، معك الحل السريع لخدمات التنظيف.
+الحين تقدر تعرف الأسعار وتحجز عاملة على هذا الرقم مباشرة، ويرد عليك على مدار الساعة.
+للاستفسار: 0508197010
+```
+
+- Quick reply button: «ابا احجز» (tapping it messages the bot and starts a booking).
