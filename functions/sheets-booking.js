@@ -440,9 +440,11 @@ async function saveBooking(input, body, env) {
     body: JSON.stringify({ values: [header.map((h) => (h in values ? values[h] : ""))] }),
   });
 
+  // Owner gets the driver message on every new booking, ready to forward. Test numbers: only the owner gets it, never the driver.
+  const owner = await notifyDriver(env, cfg, values, normPhone(cfg.OwnerWhatsApp));
   // Driver: today's bookings now, tomorrow's once tonight's send time has passed; the rest go in the nightly run.
   const today = dayOf(now);
-  let driver = test ? "test_skipped" : "scheduled";
+  let driver = test ? "test_owner_only" : "scheduled";
   if (!test && (slot.day === today || (slot.day === today + DAY && now % DAY >= dayBeforeTime(cfg)))) {
     driver = await notifyDriver(env, cfg, values);
     const row = Number((((res.updates || {}).updatedRange || "").match(/(\d+)$/) || [])[1]);
@@ -457,6 +459,7 @@ async function saveBooking(input, body, env) {
     assigned_workers: p.assigned,
     payment_accounts: paymentAccounts(cfg),
     driver,
+    owner_copy: owner,
   };
 }
 
@@ -544,7 +547,7 @@ async function sendWA(env, to, tpl, params, text) {
 }
 
 const DRIVER_LABELS = ["Date and time", "Worker", "Area and house", "Location", "Hours", "Hourly rate", "Cleaning tools", "Customer phone"];
-function notifyDriver(env, cfg, v) {
+function notifyDriver(env, cfg, v, to = normPhone(cfg.DriverWhatsApp)) {
   const p = [
     fmtDateTime(parseDate(v.BookingDate) + parseTime(v.BookingTime)),
     v.AssignedWorker,
@@ -556,7 +559,7 @@ function notifyDriver(env, cfg, v) {
     v.CustomerPhone ? `+${v.CustomerPhone}` : "",
   ];
   const text = ["New booking", ...DRIVER_LABELS.map((l, i) => `${l}: ${p[i] || "-"}`)].join("\n");
-  return sendWA(env, normPhone(cfg.DriverWhatsApp), TEMPLATES.driver, p, text);
+  return sendWA(env, to, TEMPLATES.driver, p, text);
 }
 
 function notifyOwner(env, cfg, kind, who, booking, details) {

@@ -154,7 +154,7 @@ assert.equal(appends().length, 0);
 
 // ---- save: confirmed, worker assigned (usual worker first), unpaid, discount noted, driver waits for the nightly run
 let r = await call(booking({ price_area: "Bani Yas", hourly_price: 40, hours: 2, with_tools: true, address: "فلة 3", location_link: "https://maps.google.com/?q=1,2" }), from("971555542215"));
-assert.deepEqual(r, { ok: true, status: "Confirmed", total_aed: 40 * 2 + 30 + 50, delivery_aed: 30, tools_aed: 50, assigned_workers: ["CARA"], payment_accounts: { BankMaryahIBAN: "AE29", BankADIBAccount: "2592" }, driver: "scheduled" });
+assert.deepEqual(r, { ok: true, status: "Confirmed", total_aed: 40 * 2 + 30 + 50, delivery_aed: 30, tools_aed: 50, assigned_workers: ["CARA"], payment_accounts: { BankMaryahIBAN: "AE29", BankADIBAccount: "2592" }, driver: "scheduled", owner_copy: "sent" });
 let row = lastRow();
 assert.ok(row.BotBookingID.startsWith("WA-"));
 assert.match(row.CreatedAt, /^19\/12\/2026 10:00$/);
@@ -168,7 +168,7 @@ assert.equal(row.WorkersCount, 1);
 assert.equal(row.PaymentStatus, "Unpaid");
 assert.equal(row.Notes, "توصيل 30 | خصم | العنوان: فلة 3");
 assert.ok(appends().at(-1).url.includes("valueInputOption=RAW") && appends().at(-1).url.includes("INSERT_ROWS"));
-assert.equal(sends.length, 0);
+assert.deepEqual(sends.map((x) => [x.to, x.template.name]), [[OWNER, "driver_booking"]], "owner gets the ready-to-forward copy; driver waits for the nightly run");
 
 // the new booking now blocks CARA; two workers asked -> ANA and BEA
 r = await call(booking({ time: "11:00", workers_count: 2, customer_name: "=cmd()" }), { ...from("971521000000"), whatsapp_context: { conversation: { contact_name: "Nahyan" } } });
@@ -188,12 +188,13 @@ assert.equal(lastRow().Notes, "سعر خاص");
 assert.equal(lastRow().CustomerName, "منيرة");
 
 // ---- same day: driver gets it at once (template), Notes marked; worker numbers never messaged
+sends.length = 0;
 r = await call(booking({ date: "2026-12-19", time: "13:00", hourly_price: 35, price_area: "Mohamed Bin Zayed City" }), from("971521000000"));
 assert.equal(r.driver, "sent");
-assert.equal(sends.length, 1);
-assert.equal(sends[0].to, DRIVER);
-assert.equal(sends[0].template.name, "driver_booking");
-assert.deepEqual(sends[0].template.components[0].parameters.map((p) => p.text), ["Sat 19/12/2026 1:00 pm", "ANA", "البطين", "-", "4", "35 AED", "No", "+971521000000"]);
+assert.deepEqual(sends.map((x) => x.to), [OWNER, DRIVER]);
+assert.deepEqual(sends[0].template, sends[1].template, "owner copy is the same message");
+assert.equal(sends[1].template.name, "driver_booking");
+assert.deepEqual(sends[1].template.components[0].parameters.map((p) => p.text), ["Sat 19/12/2026 1:00 pm", "ANA", "البطين", "-", "4", "35 AED", "No", "+971521000000"]);
 assert.equal(lastRow().Notes, "أُرسل للسواق");
 
 // template not approved yet -> plain text fallback
@@ -255,10 +256,10 @@ tabs.Settings.push(["TestWhatsApp", "0521788025"]);
 sends.length = 0;
 r = await call(booking({ date: "2026-12-21", time: "10:00" }), from("971521788025"));
 assert.equal(r.status, "Confirmed");
-assert.equal(r.driver, "test_skipped");
+assert.equal(r.driver, "test_owner_only");
 assert.equal(lastRow().Status, "Test");
 assert.ok(lastRow().Notes.startsWith("تجربة"));
-assert.equal(sends.length, 0);
+assert.deepEqual(sends.map((x) => [x.to, x.template.name]), [[OWNER, "driver_booking"]], "test: owner sees the driver message, driver gets nothing");
 const testWorker = lastRow().AssignedWorker;
 assert.ok(!(await call({ action: "driver_digest" })).sent, "test rows never go to the driver");
 r = await call(booking({ date: "2026-12-21", time: "10:00", preferred_worker: testWorker }), from("971521000000"));
