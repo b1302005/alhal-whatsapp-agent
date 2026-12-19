@@ -250,6 +250,23 @@ assert.equal((await call({ action: "driver_digest" })).due, 0, "never twice");
 // a booking for tomorrow made after 21:00 goes straight to the driver
 assert.equal((await call(booking({ time: "15:00" }), from("971521000000"))).driver, "sent");
 
+// ---- TestWhatsApp: booking saved as Test, no driver message, worker not held, owner alert marked TEST
+tabs.Settings.push(["TestWhatsApp", "0521788025"]);
+sends.length = 0;
+r = await call(booking({ date: "2026-12-21", time: "10:00" }), from("971521788025"));
+assert.equal(r.status, "Confirmed");
+assert.equal(r.driver, "test_skipped");
+assert.equal(lastRow().Status, "Test");
+assert.ok(lastRow().Notes.startsWith("تجربة"));
+assert.equal(sends.length, 0);
+const testWorker = lastRow().AssignedWorker;
+assert.ok(!(await call({ action: "driver_digest" })).sent, "test rows never go to the driver");
+r = await call(booking({ date: "2026-12-21", time: "10:00", preferred_worker: testWorker }), from("971521000000"));
+assert.equal(r.ok, true, "a test booking does not hold the worker");
+r = await call({ action: "update_booking", kind: "cancel", details: "test", booking_date: "2026-12-21" }, from("971521788025"));
+assert.equal(r.status, "Cancelled");
+assert.equal(sends.at(-1).template.components[0].parameters[0].text, "TEST Booking cancelled");
+
 // ---- never message anyone but the driver and the owner
 const workerPhones = new Set(freshTabs().Availability.map((x) => x[2]).filter(Boolean));
 assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has(s.to)));

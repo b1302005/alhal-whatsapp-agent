@@ -26,7 +26,7 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
   - الكود يعتمد على: سطر HourlyRate فيه «other»، وسطر فيه «same-day» ووقت HH:MM، وCutOff فيه HH:MM، وصيغة Discounts «أسماء / أسماء: min N; …». إذا تغيرت، عدّل الكود. إذا ناقص: internal_error بدون كتابة.
   - save_booking ياخذ price_area (اسم سطر HourlyRate أو اسم من Discounts) وhourly_price، ويتحقق: نفس اليوم بعد 16:00 = سعر Same-day بالضبط؛ غير كذا بين الحد الأدنى (Discounts) وسعر المنطقة؛ أو رقم مكتوب في BotNote (سعر خاص). بعد CutOff لنفس اليوم: after_cutoff.
   - المجموع = سعر × ساعات × عاملات + DeliveryFee (إذا ساعات × عاملات < StandardHours) + ToolsFee. Notes: «توصيل 30»، «خصم» أو «سعر خاص»، العنوان، ملاحظات.
-- `Settings` (Key, Value): DriverWhatsApp 971509143452، OwnerWhatsApp 971508197010، SupervisorWhatsApp، DriverDayBeforeTime 21:00، Bank* (أضفتها 19/12: BankMaryahName/AccountName/IBAN، BankADIBName/Account، ترجع للموديل كـ payment_accounts)، FirstBookingTime 08:00 / LastBookingTime 20:00 (للاقتراحات بس).
+- `Settings` (Key, Value): TestWhatsApp 971521788025 (نهيان: حجوزاته Status=Test، ما تروح للسواق ولا تحجز عاملة، تنبيه المالك يبدأ بـ TEST)، DriverWhatsApp 971509143452، OwnerWhatsApp 971508197010، SupervisorWhatsApp، DriverDayBeforeTime 21:00، Bank* (أضفتها 19/12: BankMaryahName/AccountName/IBAN، BankADIBName/Account، ترجع للموديل كـ payment_accounts)، FirstBookingTime 08:00 / LastBookingTime 20:00 (للاقتراحات بس).
 - `Workers` (WorkerID, ShortName)، `Availability` (Available FALSE + Until فاضي = مب متوفرة؛ Until = مب متوفرة لين هالوقت، تاريخ بروحه = لين آخر اليوم)، `Leave` (WorkerID, StartDate, EndDate, Status؛ cancel/reject ما ينحسب)، `Schedule` (WorkerIDs فيها IDs أو أسماء).
 - التوفر: العاملة مشغولة من البداية لين البداية + الساعات + ساعة (Schedule وBotBookings.AssignedWorker، غير الملغي). الحجز الجديد بعد ياخذ ساعة زيادة. الاقتراح: كل نص ساعة بين First/LastBookingTime لمدة 14 يوم.
 - `BotBookings`: BotBookingID … Status, Notes, AssignedWorker, WorkersCount, PaymentStatus, PaymentMethod, ReceiptLink, PaymentConfirmedBy, PaymentDate. الحجز الجديد: Status=Confirmed، PaymentStatus=Unpaid. التحديث (values:batchUpdate، RAW) مسموح بس لـ Status, Notes, PaymentStatus, PaymentMethod, ReceiptLink, PaymentDate، وبس صفوف رقم المرسل.
@@ -45,7 +45,7 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 - `templates.md`.
 
 ## ننتظر من المالك
-1. القالبين انقدموا لميتا 19/12 (driver_booking id 1230577645958631، owner_alert id 1194391813484092، PENDING). بعد الموافقة: تجربة notify_owner.
+1. ميتا وافقت 19/12 على driver_booking وowner_alert وbooking_number_notice (ميتا حولت owner_alert لفئة Marketing). booking_number_notice للزبائن: المالك قال لا ترسله.
 2. باقي: خصم الـ 3 أيام، برا أبوظبي، سياسة الإلغاء، coexistence لرقم الشركة الإماراتي.
 3. تبويب README في الشيت يقول Status=New (قديم).
 

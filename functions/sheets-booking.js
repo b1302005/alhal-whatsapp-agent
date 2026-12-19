@@ -263,6 +263,8 @@ function computeTotal(b, prices) {
 
 const tokens = (s) => String(s || "").split(/[,/&+]/).map((t) => t.trim()).filter(Boolean);
 const cancelled = (s) => /cancel/i.test(s);
+// Settings TestWhatsApp: numbers whose bookings are tests (Status Test: no driver message, no worker held).
+const isTest = (cfg, phone) => !!phone && String(cfg.TestWhatsApp || "").split(/[\s,;]+/).map(normPhone).includes(phone);
 
 function workerIndex(tabs) {
   const workers = records(tabs.Workers).filter((w) => w.WorkerID && w.ShortName);
@@ -298,7 +300,7 @@ function blockers(tabs, idx) {
     if (!isNaN(s) && h > 0) for (const t of tokens(who)) add(t, s, s + h * 60 + BUFFER_MIN);
   };
   for (const r of records(tabs.Schedule)) if (!cancelled(r.BookingStatus)) booked(r.BookingDate, r.BookingTime, r.Hours, r.WorkerIDs);
-  for (const r of records(tabs.BotBookings)) if (!cancelled(r.Status)) booked(r.BookingDate, r.BookingTime, r.Hours, r.AssignedWorker);
+  for (const r of records(tabs.BotBookings)) if (!cancelled(r.Status) && r.Status !== "Test") booked(r.BookingDate, r.BookingTime, r.Hours, r.AssignedWorker);
   return out;
 }
 
@@ -402,7 +404,9 @@ async function saveBooking(input, body, env) {
   const b = { rate: price.rate, hours: slot.hours, workers: slot.workers, withTools: input.with_tools === true };
   const delivery = needsDelivery(b, prices) ? prices.deliveryFee : 0;
   const total = computeTotal(b, prices);
+  const test = isTest(cfg, phone);
   const notes = [
+    test ? "تجربة" : "",
     delivery ? `توصيل ${delivery}` : "",
     price.rate < price.base ? (price.special ? "سعر خاص" : "خصم") : "",
     input.address ? `العنوان: ${input.address}` : "",
@@ -424,7 +428,7 @@ async function saveBooking(input, body, env) {
     Tools: b.withTools ? "Yes" : "No",
     HourlyPrice: price.rate,
     TotalAmount: total,
-    Status: "Confirmed",
+    Status: test ? "Test" : "Confirmed",
     Notes: clean(notes, 300),
     AssignedWorker: p.assigned.join(", "),
     WorkersCount: slot.workers,
@@ -438,8 +442,8 @@ async function saveBooking(input, body, env) {
 
   // Driver: today's bookings now, tomorrow's once tonight's send time has passed; the rest go in the nightly run.
   const today = dayOf(now);
-  let driver = "scheduled";
-  if (slot.day === today || (slot.day === today + DAY && now % DAY >= dayBeforeTime(cfg))) {
+  let driver = test ? "test_skipped" : "scheduled";
+  if (!test && (slot.day === today || (slot.day === today + DAY && now % DAY >= dayBeforeTime(cfg)))) {
     driver = await notifyDriver(env, cfg, values);
     const row = Number((((res.updates || {}).updatedRange || "").match(/(\d+)$/) || [])[1]);
     if (driver.startsWith("sent") && row) await updateRow(token, header, row, { Notes: clean(`${values.Notes ? values.Notes + " | " : ""}${DRIVER_SENT}`, 400) });
@@ -498,7 +502,9 @@ async function updateBooking(input, body, env) {
   const r = rows[0];
   const label = status === "Cancelled" ? "إلغاء" : "تعديل";
   await updateRow(token, tabs.BotBookings[0], r._row, { Status: status, Notes: clean(`${r.Notes ? r.Notes + " | " : ""}${label} ${dubaiNow()}: ${details}`, 1000) });
-  const owner = await notifyOwner(env, settingsOf(tabs.Settings), status === "Cancelled" ? "Booking cancelled" : "Booking change request", `${r.CustomerName || "-"} +${phone}`, `${r.BookingDate} ${r.BookingTime} - ${r.Area}`, details);
+  const cfg = settingsOf(tabs.Settings);
+  const kind = (isTest(cfg, phone) ? "TEST " : "") + (status === "Cancelled" ? "Booking cancelled" : "Booking change request");
+  const owner = await notifyOwner(env, cfg, kind, `${r.CustomerName || "-"} +${phone}`, `${r.BookingDate} ${r.BookingTime} - ${r.Area}`, details);
   return { ok: true, status, owner_notified: owner };
 }
 
@@ -508,7 +514,8 @@ async function ownerAlert(input, body, env) {
   const token = await googleToken(env.GOOGLE_SA_JSON);
   const tabs = await readTabs(token, ["Settings"]);
   const phone = senderPhone(body);
-  const owner = await notifyOwner(env, settingsOf(tabs.Settings), "Customer needs attention", `${waName(body) || "-"} +${phone || "-"}`, "-", message);
+  const cfg = settingsOf(tabs.Settings);
+  const owner = await notifyOwner(env, cfg, (isTest(cfg, phone) ? "TEST " : "") + "Customer needs attention", `${waName(body) || "-"} +${phone || "-"}`, "-", message);
   return { ok: true, owner_notified: owner };
 }
 
