@@ -3,7 +3,7 @@
 // Secret required: GOOGLE_SA_JSON (service account key JSON; only this sheet is shared with its email as Editor).
 
 const SHEET_ID = "1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc";
-// Prices come only from the Prices tab (HourlyRate rows, DeliveryThreshold, DeliveryFee, ToolsFee), read on every call.
+// Prices come only from the Prices tab (HourlyRate rows, StandardHours, DeliveryFee, ToolsFee), read on every call.
 const MIN_HOURS = 1;
 const MAX_HOURS = 12;
 const MAX_WORKERS = 10;
@@ -126,14 +126,14 @@ async function loadPrices(token) {
   const num = (r) => Number(String(r.value).trim());
   const rates = [...new Set(rules.filter((r) => r.rule === "HourlyRate").map(num).filter((n) => n > 0))];
   const one = (name) => num(rules.find((r) => r.rule === name) || {});
-  const deliveryThreshold = one("DeliveryThreshold");
+  const standardHours = one("StandardHours");
   const deliveryFee = one("DeliveryFee");
   const toolsFee = one("ToolsFee");
   // Refuse to price anything if the tab is broken; the agent hands off instead.
-  if (!rates.length || !(deliveryThreshold >= 0) || !(deliveryFee >= 0) || !(toolsFee >= 0)) {
-    throw new Error("Prices tab is missing HourlyRate, DeliveryThreshold, DeliveryFee or ToolsFee");
+  if (!rates.length || !(standardHours > 0) || !(deliveryFee >= 0) || !(toolsFee >= 0)) {
+    throw new Error("Prices tab is missing HourlyRate, StandardHours, DeliveryFee or ToolsFee");
   }
-  return { rules, rates, deliveryThreshold, deliveryFee, toolsFee };
+  return { rules, rates, standardHours, deliveryFee, toolsFee };
 }
 
 // ---------- Booking ----------
@@ -154,8 +154,8 @@ function validate(input, prices) { // prices: { rates }
   return { errors, workers, hours, rate };
 }
 
-// Delivery applies when labour (rate x hours x workers, tools excluded) is below DeliveryThreshold.
-const needsDelivery = ({ rate, hours, workers }, prices) => rate * hours * workers < prices.deliveryThreshold;
+// Delivery applies when worker-hours (hours x workers) are below StandardHours.
+const needsDelivery = ({ hours, workers }, prices) => hours * workers < prices.standardHours;
 
 // Delivery and tools are per booking, not per worker.
 function computeTotal(b, prices) {
