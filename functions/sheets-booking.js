@@ -3,8 +3,8 @@
 // Secret required: GOOGLE_SA_JSON (service account key JSON; only this sheet is shared with its email as Editor).
 
 const SHEET_ID = "1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc";
-// Prices come only from the Prices tab (HourlyRate rows, StandardHours, DeliveryFee, ToolsFee), read on every call.
-const MIN_HOURS = 1; // under StandardHours is allowed, it just pays DeliveryFee
+// Prices come only from the Prices tab (HourlyRate rows, DeliveryThreshold, DeliveryFee, ToolsFee), read on every call.
+const MIN_HOURS = 1;
 const MAX_HOURS = 12;
 const MAX_WORKERS = 10;
 
@@ -126,14 +126,14 @@ async function loadPrices(token) {
   const num = (r) => Number(String(r.value).trim());
   const rates = [...new Set(rules.filter((r) => r.rule === "HourlyRate").map(num).filter((n) => n > 0))];
   const one = (name) => num(rules.find((r) => r.rule === name) || {});
-  const standardHours = one("StandardHours");
+  const deliveryThreshold = one("DeliveryThreshold");
   const deliveryFee = one("DeliveryFee");
   const toolsFee = one("ToolsFee");
   // Refuse to price anything if the tab is broken; the agent hands off instead.
-  if (!rates.length || !(standardHours > 0) || !(deliveryFee >= 0) || !(toolsFee >= 0)) {
-    throw new Error("Prices tab is missing HourlyRate, StandardHours, DeliveryFee or ToolsFee");
+  if (!rates.length || !(deliveryThreshold >= 0) || !(deliveryFee >= 0) || !(toolsFee >= 0)) {
+    throw new Error("Prices tab is missing HourlyRate, DeliveryThreshold, DeliveryFee or ToolsFee");
   }
-  return { rules, rates, standardHours, deliveryFee, toolsFee };
+  return { rules, rates, deliveryThreshold, deliveryFee, toolsFee };
 }
 
 // ---------- Booking ----------
@@ -154,11 +154,12 @@ function validate(input, prices) { // prices: { rates }
   return { errors, workers, hours, rate };
 }
 
-const needsDelivery = (hours, prices) => hours < prices.standardHours;
+// Delivery applies when labour (rate x hours x workers, tools excluded) is below DeliveryThreshold.
+const needsDelivery = ({ rate, hours, workers }, prices) => rate * hours * workers < prices.deliveryThreshold;
 
 // Delivery and tools are per booking, not per worker.
-function computeTotal({ rate, hours, workers, withTools }, prices) {
-  return rate * hours * workers + (needsDelivery(hours, prices) ? prices.deliveryFee : 0) + (withTools ? prices.toolsFee : 0);
+function computeTotal(b, prices) {
+  return b.rate * b.hours * b.workers + (needsDelivery(b, prices) ? prices.deliveryFee : 0) + (b.withTools ? prices.toolsFee : 0);
 }
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -188,7 +189,8 @@ async function saveBooking(input, body, env) {
   const bookingId = `WA-${Date.now().toString(36).toUpperCase()}`;
   const notes = [
     workers > 1 ? `${workers} عاملات` : "",
-    needsDelivery(hours, prices) ? `توصيل ${prices.deliveryFee}` : "",
+    needsDelivery({ rate, hours, workers }, prices) ? `توصيل ${prices.deliveryFee}` : "",
+    input.wants_discount === true ? "يطلب خصم" : "",
     input.address ? `العنوان: ${input.address}` : "",
     input.notes || "",
   ].filter(Boolean).join(" | ");
