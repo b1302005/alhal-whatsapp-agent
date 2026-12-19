@@ -12,7 +12,7 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
   - إنتاج: `+1 555-950-3401`، phone_number_id `1613571115167110` (رقم أمريكي من Kapso). الرسائل للسواق والمالك تطلع منه (ثابت في الكود BOT_PHONE_ID).
   - Sandbox: `597907523413541` (+56920403095).
 - Workflow id `bd95a63e-4abf-4a27-bb57-3318a1465c1e`: start → agent (claude-sonnet-5-5 `1caa3ea4-…`، temp 0.3، reasoning high، debounce 4s). Triggers inbound_message على الرقمين.
-- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). المنشور الحين **lock 38**. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الحي بـ get_workflow_definition(id) وقارنه.
+- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). المنشور الحين **lock 41**. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الحي بـ get_workflow_definition(id) وقارنه.
 - Function `save-booking` id `d4cef160-7891-49c2-aebc-9272396f2f4d`. ست أدوات بنفس الـ function_id (في flow_agent_function_tools): `lookup_customer`, `check_availability`, `save_booking` (بدون action)، `record_receipt`, `update_booking`, `notify_owner` (كلها input.action). وفي `driver_digest` للمجدول بس (يرفض إذا فيه رقم مرسل).
 - Invoke URL (للمجدول): `POST https://api.kapso.ai/platform/v1/functions/<id>/invoke` بـ X-API-Key، الـ body `{input:{action:"driver_digest"}}`. جربته 19/12 ويشتغل.
 - طريقة النشر: python يبني JSON في scratchpad، curl لـ MCP. الترتيب: update_function → deploy_function → get_function لين deployed → update_workflow (lock الحي) → publish_workflow.
@@ -40,7 +40,7 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 - القوالب بالإنجليزي الاثنين (طلب المالك). ما توافق ميتا عليها، الرسالة النصية تنرفض إذا الشخص ما راسل البوت آخر 24 ساعة (جربتها للمالك 19/12: رُفضت).
 
 ## الملفات
-- `preamble.md` + `prompt.md`: البرومبت (مطابق للحي، lock 38).
+- `preamble.md` + `prompt.md`: البرومبت (مطابق للحي، lock 41).
 - `functions/sheets-booking.js`: كل الأدوات. `functions/sheets-booking.test.mjs`: `node functions/sheets-booking.test.mjs` (ينجح).
 - `templates.md`.
 
@@ -49,8 +49,8 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 2. باقي: خصم الـ 3 أيام، برا أبوظبي، سياسة الإلغاء، coexistence لرقم الشركة الإماراتي.
 3. تبويب README في الشيت يقول Status=New (قديم).
 
-## أسلوب الرد (بند 11 من المالك)
-بدون إيموجي ولا تنسيق، لهجة إماراتية، سؤال واحد، التحيات المحددة. التأكيد على طول بدون «أأكد؟» (حسب مثال المالك)، عاملة وحدة افتراضياً. الإيصال: «وصلنا الإيصال، مشكور».
+## أسلوب الرد (19/12: المالك ألغى بند 11، رجعنا للأسلوب القديم مثل محادثة نهيان)
+الترتيب بالحرف في prompt.md القسم 6: تحية «وعليكم السلام، تفضل» / «هلا، تفضل» → «أوكي إن شاء الله، أي منطقة؟» → «أي يوم وكم الساعة؟» إذا ناقص → «الساعة X درهم. كم ساعة تبا؟» → «كم عاملة تحتاج؟» (+«وعليها توصيل 30 درهم» إذا أقل من 4) → الأدوات → اللوكيشن → رقم البيت (يتخطاهم للزبون المحفوظ) → ملخص ينتهي «أأكد لك؟» → بعد «نعم» save_booking ورسالة التأكيد بالحسابات. بدون إيموجي، بدون «آمر/حاضرين/حياك الله»، ما يسأل الاسم. الإيصال: «وصلنا الإيصال، مشكور».
 
 ## الخطوة الجاية
 تجربة واتساب كاملة: حجز → تأكيد بالحسابات → صورة إيصال → إلغاء.
