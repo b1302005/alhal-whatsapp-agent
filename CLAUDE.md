@@ -13,7 +13,7 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
   - إنتاج: `+1 555-950-3401` «Quick Solution Cleaning Service»، phone_number_id `1613571115167110` (رقم أمريكي من Kapso، مو رقم الشركة الإماراتي).
   - Sandbox: `597907523413541` (+56920403095). جلسة التستر لرقم المالك تنتهي، وتتجدد بـ create_whatsapp_sandbox_session.
 - Workflow «موظف الواتساب - الحل السريع» id `bd95a63e-4abf-4a27-bb57-3318a1465c1e`: start → agent (claude-sonnet-5-5 `1caa3ea4-…`، temp 0.3، reasoning high، debounce 4s). Triggers inbound_message على الرقمين (Sandbox `3a2a37f4-…`، إنتاج `46fa1945-…`).
-- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). اللي منشور الحين lock 23. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الـ prompt الحي بـ get_workflow_definition وقارنه بـ prompt.md.
+- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). اللي منشور الحين lock 26. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الـ prompt الحي بـ get_workflow_definition وقارنه بـ prompt.md.
 - Function `save-booking` id `d4cef160-7891-49c2-aebc-9272396f2f4d` (deployed). فيه أداتين بنفس الـ function_id (الـ slug بروحه ما يربط): `save_booking`، و`lookup_customer` (input `{action:"lookup_customer"}`).
 - طريقة النشر: ابني الـ JSON بـ python وارسله بـ curl لـ MCP (`X-API-Key: proxy-injected`) بدل ما تلصق البرومبت في tool call.
 - السر `GOOGLE_SA_JSON`: انطلب بـ request_secret (connect session `01a28dc7-0019-71a3-a32c-89d92927afbe`). بعد ما يحطه المالك: get_connect_session، بعدين set_function_secret(id=function، name=GOOGLE_SA_JSON، secret=GOOGLE_SA_JSON).
@@ -25,6 +25,7 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
 - `Prices` (قراءة): 35 MBZ، و45 الباقي، و45 لنفس اليوم من 17:30، وبعد 19:30 تحويل، وأقل حد 4 ساعات، والأدوات 50، وبدون خصومات. الكود ينسخ هذي القيم بيده وما يقرا التاب.
 - `BotBookings` (append بس، RAW): BotBookingID, CreatedAt (DD/MM/YYYY HH:mm دبي), CustomerPhone, CustomerName, CustomerID, Area, HouseNumber, LocationLink, BookingDate DD/MM/YYYY, BookingTime «9:00 am», Hours, Tools Yes/No, HourlyPrice, TotalAmount, Status=New, Notes (عدد العاملات + التوصيل + العنوان + الملاحظات).
 - الوصول: Service Account `whatsapp-bot@quicksolution-whatsapp-bot.iam.gserviceaccount.com`، مشارك مع هذا الشيت بس (Editor). السر مربوط بالـ function (19/12).
+- الاسم: البوت ما يسأل عنه؛ الـ function ياخذه من Customers، أو من الموديل، أو من اسم الواتساب (whatsapp_context.conversation.contact_name). الزبون ما ينعطى رقم الطلب.
 - تجربة 19/12: lookup (موجود وغير موجود) نجح، وsave كتب صف تجربة `WA-MXUAH2JX` (TEST، المالك يحذفه).
 
 ## الملفات
@@ -39,4 +40,4 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
 سعر زبون حوض 17، أقل ساعات تحت 4، خصم الـ 3 أيام، برا أبوظبي، الدفع والإلغاء، وهل يربط رقم الشركة الإماراتي (coexistence) بدل الرقم الأمريكي.
 
 ## الخطوة الجاية
-1. تجربة من الواتساب نفسه (رقم الإنتاج +1 555-950-3401): محادثة حجز كاملة، بعدها نشيك list_workflow_executions والصف في BotBookings.
+1. تجربة واتساب حقيقية نجحت 19/12 (WA-MXUARFQK). بعد تعديل الاسم ورقم الطلب: تجربة ثانية من رقم جديد.

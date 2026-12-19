@@ -22,6 +22,7 @@ globalThis.fetch = async (url, init = {}) => {
   throw new Error("unexpected fetch " + url);
 };
 const mod = new Function(`${src}; return { handler, computeTotal, validate, normPhone, ampm, ddmmyyyy };`)();
+const appends = () => calls.filter((c) => c.url.includes(":append"));
 
 // pricing rules from prompt section 4
 assert.equal(mod.computeTotal({ rate: 45, hours: 4, workers: 1, withTools: false }), 180);
@@ -40,7 +41,7 @@ assert.equal(mod.ampm("12:00"), "12:00 pm");
 assert.equal(mod.ddmmyyyy("2026-12-05"), "05/12/2026");
 
 // validation
-assert.ok(mod.validate({ date: "2026-1-2", time: "25:00", workers_count: 0, hours: 1, hourly_price: 30 }).errors.length >= 7);
+assert.ok(mod.validate({ date: "2026-1-2", time: "25:00", workers_count: 0, hours: 1, hourly_price: 30 }).errors.length >= 6);
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const env = { GOOGLE_SA_JSON: JSON.stringify({ client_email: "x@y.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) }) };
@@ -72,7 +73,7 @@ assert.equal(row.length, header.length);
 assert.ok(get("BotBookingID").startsWith("WA-"));
 assert.match(get("CreatedAt"), /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
 assert.equal(get("CustomerPhone"), "971506896868");
-assert.equal(get("CustomerName"), "=cmd()"); // RAW keeps it as plain text
+assert.equal(get("CustomerName"), "منيرة"); // known customer: name from the sheet, not the model
 assert.equal(get("CustomerID"), "CUS001");
 assert.equal(get("Area"), "البطين");
 assert.equal(get("BookingDate"), "20/12/2026");
@@ -85,3 +86,13 @@ assert.equal(get("Notes"), "2 عاملات | توصيل 30 | العنوان: ف�
 assert.ok(!calls.some((c) => /:clear|batchUpdate/i.test(c.url) || /DELETE|PUT|PATCH/.test(c.init.method || "")), "append-only");
 
 console.log("all tests passed");
+
+// new customer, no name asked: falls back to WhatsApp profile name; RAW keeps "=..." as plain text
+await call(
+  { date: "2026-12-20", time: "10:00", workers_count: 1, hours: 4, hourly_price: 35, with_tools: false, area: "MBZ" },
+  { execution_context: { context: { phone_number: "971521000000" } }, whatsapp_context: { conversation: { contact_name: "=Nahyan" } } },
+);
+const row2 = JSON.parse(appends().at(-1).init.body).values[0];
+assert.equal(row2[header.indexOf("CustomerName")], "=Nahyan");
+assert.equal(row2[header.indexOf("CustomerID")], "");
+console.log("name fallback ok");

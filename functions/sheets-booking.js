@@ -88,6 +88,12 @@ function senderPhone(body) {
   return normPhone(ctx.phone_number || conv.phone_number || "");
 }
 
+function waName(body) {
+  const conv = (body.whatsapp_context && body.whatsapp_context.conversation) || {};
+  const contact = (body.execution_context && body.execution_context.context && body.execution_context.context.contact) || {};
+  return conv.contact_name || contact.profile_name || "";
+}
+
 // -> 9715xxxxxxxx (sheet format). Accepts +971.., 00971.., 05..
 function normPhone(p) {
   let d = String(p || "").replace(/\D/g, "");
@@ -128,7 +134,7 @@ function validate(input) {
   if (!Number.isInteger(workers) || workers < 1 || workers > MAX_WORKERS) errors.push(`workers_count must be 1-${MAX_WORKERS}`);
   if (!Number.isInteger(hours) || hours < MIN_HOURS || hours > MAX_HOURS) errors.push(`hours must be ${MIN_HOURS}-${MAX_HOURS}`);
   if (!ALLOWED_RATES.includes(rate)) errors.push(`hourly_price must be one of ${ALLOWED_RATES.join(", ")}`);
-  for (const f of ["customer_name", "area"]) if (!String(input[f] || "").trim()) errors.push(`${f} is required`);
+  if (!String(input.area || "").trim()) errors.push("area is required");
   return { errors, workers, hours, rate };
 }
 
@@ -170,7 +176,8 @@ async function saveBooking(input, body, env) {
     BotBookingID: bookingId,
     CreatedAt: dubaiNow(),
     CustomerPhone: phone,
-    CustomerName: clean(input.customer_name, 80),
+    // The bot never asks for a name: sheet name for known customers, else what the model passed, else the WhatsApp profile name.
+    CustomerName: clean((customer && customer.name) || input.customer_name || waName(body), 80),
     CustomerID: customer ? customer.id : "",
     Area: clean(input.area, 80),
     HouseNumber: clean(input.house_number, 40),
