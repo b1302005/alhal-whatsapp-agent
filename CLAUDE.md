@@ -12,7 +12,7 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
   - إنتاج: `+1 555-950-3401`، phone_number_id `1613571115167110` (رقم أمريكي من Kapso). الرسائل للسواق والمالك تطلع منه (ثابت في الكود BOT_PHONE_ID).
   - Sandbox: `597907523413541` (+56920403095).
 - Workflow id `bd95a63e-4abf-4a27-bb57-3318a1465c1e`: start → agent (claude-sonnet-5-5 `1caa3ea4-…`، temp 0.3، reasoning high، debounce 4s). Triggers inbound_message على الرقمين.
-- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). المنشور الحين **lock 36**. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الحي بـ get_workflow_definition(id) وقارنه.
+- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). المنشور الحين **lock 38**. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الحي بـ get_workflow_definition(id) وقارنه.
 - Function `save-booking` id `d4cef160-7891-49c2-aebc-9272396f2f4d`. ست أدوات بنفس الـ function_id (في flow_agent_function_tools): `lookup_customer`, `check_availability`, `save_booking` (بدون action)، `record_receipt`, `update_booking`, `notify_owner` (كلها input.action). وفي `driver_digest` للمجدول بس (يرفض إذا فيه رقم مرسل).
 - Invoke URL (للمجدول): `POST https://api.kapso.ai/platform/v1/functions/<id>/invoke` بـ X-API-Key، الـ body `{input:{action:"driver_digest"}}`. جربته 19/12 ويشتغل.
 - طريقة النشر: python يبني JSON في scratchpad، curl لـ MCP. الترتيب: update_function → deploy_function → get_function لين deployed → update_workflow (lock الحي) → publish_workflow.
@@ -39,7 +39,7 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 - حجز اليوم، أو حجز باچر بعد 21:00: يرسل للسواق على طول. الباقي: المجدول (`scheduler/driver-digest.gs`، Apps Script كل 15 دقيقة) يرسل حجوزات باچر بعد DriverDayBeforeTime. كل حجز ينرسل ينكتب له «أُرسل للسواق» في Notes عشان ما يتكرر.
 
 ## الملفات
-- `preamble.md` + `prompt.md`: البرومبت (مطابق للحي، lock 36).
+- `preamble.md` + `prompt.md`: البرومبت (مطابق للحي، lock 38).
 - `functions/sheets-booking.js`: كل الأدوات. `functions/sheets-booking.test.mjs`: `node functions/sheets-booking.test.mjs` (ينجح).
 - `templates.md`، `scheduler/driver-digest.gs`.
 
@@ -49,6 +49,9 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 3. يركب Apps Script المجدول في شيت البوت (مع KAPSO_API_KEY في Script Properties).
 4. باقي: خصم الـ 3 أيام، برا أبوظبي، سياسة الإلغاء، coexistence لرقم الشركة الإماراتي.
 5. تبويب README في الشيت يقول Status=New (قديم).
+
+## أسلوب الرد (بند 11 من المالك)
+بدون إيموجي ولا تنسيق، لهجة إماراتية، سؤال واحد، التحيات المحددة. التأكيد على طول بدون «أأكد؟» (حسب مثال المالك)، عاملة وحدة افتراضياً. الإيصال: «وصلنا الإيصال، مشكور».
 
 ## الخطوة الجاية
 تجربة واتساب كاملة: حجز → تأكيد بالحسابات → صورة إيصال → إلغاء.
