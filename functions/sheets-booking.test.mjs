@@ -4,17 +4,24 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 
 const src = readFileSync(new URL("./sheets-booking.js", import.meta.url), "utf8");
-const header = ["CustomerName", "DriverInstructions", "CustomerLocation", "CustomerPhone", "CustomerAddress", "HouseNumber", "Workers_Names", "CleaningMaterials", "BookingDate", "BookingTime", "ServiceType", "WorkersCount", "Hours", "Discount", "HourlyPrice", "TotalAmount", "PaymentStatus", "BookingStatus", "SupervisorID", "Notes", "MaterialsPrice", "BookingID", "CustomerID", "ShiftType", "ContractID"];
+const header = ["BotBookingID", "CreatedAt", "CustomerPhone", "CustomerName", "CustomerID", "Area", "HouseNumber", "LocationLink", "BookingDate", "BookingTime", "Hours", "Tools", "HourlyPrice", "TotalAmount", "Status", "Notes"];
+const customers = [
+  ["CustomerID", "FullName", "Phone", "WhatsApp", "Address", "HouseNumber", "LocationLink", "Status", "PreferredWorker"],
+  ["CUS001", "منيرة", "971506896868", "971506896868", "البطين - فلة 9", "9", "https://maps.app.goo.gl/a", "Active"],
+  ["CUS002", "Other", "971555542215", "971555542215", "MBZ", "16", "https://maps.app.goo.gl/b", "Active", "WORKER NAME"],
+];
 const calls = [];
 globalThis.fetch = async (url, init = {}) => {
   calls.push({ url, init });
   const ok = (data) => ({ ok: true, status: 200, json: async () => data });
   if (url.startsWith("https://oauth2.googleapis.com/token")) return ok({ access_token: "tok", expires_in: 3600 });
+  if (!url.includes("1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc")) throw new Error("wrong sheet " + url);
   if (url.includes(":append")) return ok({});
-  if (url.includes("/values/")) return ok({ values: [header] });
+  if (url.includes("Customers")) return ok({ values: customers });
+  if (url.includes("BotBookings")) return ok({ values: [header] });
   throw new Error("unexpected fetch " + url);
 };
-const mod = new Function(`${src}; return { handler, computeTotal, validate, clean };`)();
+const mod = new Function(`${src}; return { handler, computeTotal, validate, normPhone, ampm, ddmmyyyy };`)();
 
 // pricing rules from prompt section 4
 assert.equal(mod.computeTotal({ rate: 45, hours: 4, workers: 1, withTools: false }), 180);
@@ -22,38 +29,59 @@ assert.equal(mod.computeTotal({ rate: 45, hours: 4, workers: 1, withTools: true 
 assert.equal(mod.computeTotal({ rate: 45, hours: 2, workers: 1, withTools: false }), 120); // +30 delivery under 4h
 assert.equal(mod.computeTotal({ rate: 35, hours: 5, workers: 2, withTools: false }), 350);
 
+// formats the sheet expects
+assert.equal(mod.normPhone("+971 50 689 6868"), "971506896868");
+assert.equal(mod.normPhone("0506896868"), "971506896868");
+assert.equal(mod.normPhone("00971506896868"), "971506896868");
+assert.equal(mod.ampm("09:00"), "9:00 am");
+assert.equal(mod.ampm("17:30"), "5:30 pm");
+assert.equal(mod.ampm("00:15"), "12:15 am");
+assert.equal(mod.ampm("12:00"), "12:00 pm");
+assert.equal(mod.ddmmyyyy("2026-12-05"), "05/12/2026");
+
 // validation
-assert.ok(mod.validate({ date: "2026-1-2", time: "8", workers_count: 0, hours: 1, hourly_price: 30 }).errors.length >= 8);
-assert.equal(mod.clean("=HYPERLINK(1)", 50), "'=HYPERLINK(1)");
+assert.ok(mod.validate({ date: "2026-1-2", time: "25:00", workers_count: 0, hours: 1, hourly_price: 30 }).errors.length >= 7);
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const env = { GOOGLE_SA_JSON: JSON.stringify({ client_email: "x@y.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) }) };
 const call = async (input, extra = {}) => (await mod.handler(new Request("https://x", { method: "POST", body: JSON.stringify({ input, ...extra }) }), env)).json();
+const from = (phone) => ({ execution_context: { context: { phone_number: phone } } });
 
-const bad = await call({ date: "2026-12-20", time: "17:00", workers_count: 1, hours: 4, hourly_price: 20, customer_name: "Ali", area: "Khalidiya", address: "Villa 3" });
+// lookup: only the sender's own record, never worker or internal fields
+const me = await call({ action: "lookup_customer" }, from("+971506896868"));
+assert.deepEqual(me, { ok: true, found: true, customer_name: "منيرة", address: "البطين - فلة 9", house_number: "9", location_link: "https://maps.app.goo.gl/a" });
+const other = await call({ action: "lookup_customer", phone: "971555542215" }, from("+971500000000"));
+assert.deepEqual(other, { ok: true, found: false }, "model-supplied phone must be ignored");
+assert.deepEqual(await call({ action: "lookup_customer" }), { ok: true, found: false }, "no sender, no data");
+
+const bad = await call({ date: "2026-12-20", time: "17:00", workers_count: 1, hours: 4, hourly_price: 20, customer_name: "Ali", area: "Khalidiya" });
 assert.equal(bad.error, "invalid_input");
 assert.ok(!calls.some((c) => c.url.includes(":append")), "invalid input must not write");
 
 const ok = await call(
-  { date: "2026-12-20", time: "17:00", workers_count: 1, hours: 4, hourly_price: 45, with_tools: true, customer_name: "=cmd()", area: "الخالدية", address: "فيلا 23", location_link: "https://maps.google.com/?q=24.3,54.5" },
-  { execution_context: { context: { phone_number: "+971500000000" } } },
+  { date: "2026-12-20", time: "09:00", workers_count: 2, hours: 3, hourly_price: 45, with_tools: true, customer_name: "=cmd()", area: "البطين", address: "فلة 9", house_number: "9", location_link: "https://maps.google.com/?q=24.3,54.5" },
+  from("+971506896868"),
 );
 assert.equal(ok.ok, true, JSON.stringify(ok));
-assert.equal(ok.total_aed, 230);
+assert.equal(ok.total_aed, 45 * 3 * 2 + 30 + 50);
 const append = calls.find((c) => c.url.includes(":append"));
-assert.ok(append.url.includes("valueInputOption=USER_ENTERED") && append.url.includes("INSERT_ROWS"));
+assert.ok(append.url.includes("BotBookings") && append.url.includes("valueInputOption=RAW") && append.url.includes("INSERT_ROWS"));
 const row = JSON.parse(append.init.body).values[0];
 const get = (h) => row[header.indexOf(h)];
 assert.equal(row.length, header.length);
-assert.equal(get("CustomerName"), "'=cmd()");
-assert.equal(get("CustomerPhone"), "'+971500000000"); // leading apostrophe keeps it as text in Sheets
-assert.equal(get("CustomerAddress"), "الخالدية - فيلا 23");
-assert.equal(get("BookingDate"), "2026-12-20");
-assert.equal(get("BookingStatus"), "Pending");
-assert.equal(get("CleaningMaterials"), "Yes");
-assert.equal(get("MaterialsPrice"), 50);
-assert.equal(get("TotalAmount"), 230);
-assert.ok(get("BookingID").startsWith("WA-"));
-assert.ok(!calls.some((c) => /:clear|batchUpdate|DELETE/i.test(c.url + (c.init.method || ""))));
+assert.ok(get("BotBookingID").startsWith("WA-"));
+assert.match(get("CreatedAt"), /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
+assert.equal(get("CustomerPhone"), "971506896868");
+assert.equal(get("CustomerName"), "=cmd()"); // RAW keeps it as plain text
+assert.equal(get("CustomerID"), "CUS001");
+assert.equal(get("Area"), "البطين");
+assert.equal(get("BookingDate"), "20/12/2026");
+assert.equal(get("BookingTime"), "9:00 am");
+assert.equal(get("Tools"), "Yes");
+assert.equal(get("HourlyPrice"), 45);
+assert.equal(get("TotalAmount"), 350);
+assert.equal(get("Status"), "New");
+assert.equal(get("Notes"), "2 عاملات | توصيل 30 | العنوان: فلة 9");
+assert.ok(!calls.some((c) => /:clear|batchUpdate/i.test(c.url) || /DELETE|PUT|PATCH/.test(c.init.method || "")), "append-only");
 
 console.log("all tests passed");

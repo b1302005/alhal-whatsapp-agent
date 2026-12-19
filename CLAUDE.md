@@ -3,7 +3,7 @@
 الرد على المستخدم: عربي خليجي، مختصر. اقرأ هذا الملف بدل ما تعيد الاستكشاف.
 
 ## الهدف
-Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزات في Google Sheet (عليه AppSheet)، ويحوّل لموظف.
+Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزات في شيت مخصص للبوت (مو شيت AppSheet الرئيسي)، ويحوّل لموظف.
 لاحقاً: نمط داخلي (رقم المالك + رقم Andien) لقراءة بيانات العمال والدفعات والعقود، وتذكير الزبائن بعد أسبوع (قوالب Meta)، وإرسال الحجز للسواقين.
 قواعد: الزبون ما يشوف بيانات العمال أو المالية أبداً. الكتابة في الـ Sheet عبر أدوات محددة، append بس، بدون حذف أبداً.
 
@@ -13,19 +13,22 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
   - إنتاج: `+1 555-950-3401` «Quick Solution Cleaning Service»، phone_number_id `1613571115167110` (رقم أمريكي من Kapso، مو رقم الشركة الإماراتي).
   - Sandbox: `597907523413541` (+56920403095). جلسة التستر لرقم المالك تنتهي، وتتجدد بـ create_whatsapp_sandbox_session.
 - Workflow «موظف الواتساب - الحل السريع» id `bd95a63e-4abf-4a27-bb57-3318a1465c1e`: start → agent (claude-sonnet-5-5 `1caa3ea4-…`، temp 0.3، reasoning high، debounce 4s). Triggers inbound_message على الرقمين (Sandbox `3a2a37f4-…`، إنتاج `46fa1945-…`).
-- الـ system_prompt = مقدمة «تعليمات التشغيل» (كيف يستدعي save_booking) + `prompt.md`. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الـ prompt الحي بـ get_workflow_definition وقارنه بـ prompt.md.
-- Function `save-booking` id `d4cef160-7891-49c2-aebc-9272396f2f4d` (deployed). مربوط كـ function tool `save_booking` بـ `function_id` (الـ slug بروحه ما يربط).
+- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). اللي منشور الحين lock 23. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الـ prompt الحي بـ get_workflow_definition وقارنه بـ prompt.md.
+- Function `save-booking` id `d4cef160-7891-49c2-aebc-9272396f2f4d` (deployed). فيه أداتين بنفس الـ function_id (الـ slug بروحه ما يربط): `save_booking`، و`lookup_customer` (input `{action:"lookup_customer"}`).
+- طريقة النشر: ابني الـ JSON بـ python وارسله بـ curl لـ MCP (`X-API-Key: proxy-injected`) بدل ما تلصق البرومبت في tool call.
 - السر `GOOGLE_SA_JSON`: انطلب بـ request_secret (connect session `01a28dc7-0019-71a3-a32c-89d92927afbe`). بعد ما يحطه المالك: get_connect_session، بعدين set_function_secret(id=function، name=GOOGLE_SA_JSON، secret=GOOGLE_SA_JSON).
 
-## Google Sheet
-- «الحل السريع لخدمات التنظيف» id `1QYnAhRYsJxpzAboldls2vwTOMsRhUcGxfYLfdJPyjXE` (مرجّح إنه حق AppSheet).
-- `Bookings` أعمدته: CustomerName, DriverInstructions, CustomerLocation, CustomerPhone, CustomerAddress, HouseNumber, Workers_Names, CleaningMaterials, BookingDate, BookingTime, ServiceType, WorkersCount, Hours, Discount, HourlyPrice, TotalAmount, PaymentStatus, BookingStatus, SupervisorID, Notes, MaterialsPrice, BookingID, CustomerID, ShiftType, ContractID
-- ما فيه `AvailableSlots`: قاعدة المالك «دايماً متوفرين»، والفريق يأكد. الـ function يضيف صف Pending بس.
-- الوصول: Service Account بصلاحية Editor على الـ Sheet. **المالك ما سواه للحين.**
+## Google Sheet (شيت البوت بس)
+- «Quick Solution - WhatsApp Bot Data» id `1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc`. **لا تلمس الشيت الرئيسي `1QYnAhRY…` ولا تطلب مشاركته.**
+- `Customers` (قراءة، نسخة متزامنة): CustomerID, FullName, Phone, WhatsApp, Address, HouseNumber, LocationLink, Status, PreferredWorker. الأرقام 9715xxxxxxxx.
+  - lookup_customer يدور برقم المرسل من سياق الواتساب بس (مو من الموديل). يرجع الاسم والعنوان والبيت واللوكيشن بس، بدون PreferredWorker وبدون ID.
+- `Prices` (قراءة): 35 MBZ، و45 الباقي، و45 لنفس اليوم من 17:30، وبعد 19:30 تحويل، وأقل حد 4 ساعات، والأدوات 50، وبدون خصومات. الكود ينسخ هذي القيم بيده وما يقرا التاب.
+- `BotBookings` (append بس، RAW): BotBookingID, CreatedAt (DD/MM/YYYY HH:mm دبي), CustomerPhone, CustomerName, CustomerID, Area, HouseNumber, LocationLink, BookingDate DD/MM/YYYY, BookingTime «9:00 am», Hours, Tools Yes/No, HourlyPrice, TotalAmount, Status=New, Notes (عدد العاملات + التوصيل + العنوان + الملاحظات).
+- الوصول: Service Account، يتشارك مع هذا الشيت بس بصلاحية Editor. **المالك ما سواه للحين.**
 
 ## الملفات
-- `prompt.md`: البرومبت (نسخة مطابقة للحي في Kapso).
-- `functions/sheets-booking.js`: كود save-booking. السعر 35/45، +30 تحت 4 ساعات، +50 أدوات، 2–12 ساعة.
+- `preamble.md` + `prompt.md`: البرومبت (مطابق للحي في Kapso).
+- `functions/sheets-booking.js`: كود save_booking + lookup_customer. السعر 35/45، +30 تحت 4 ساعات، +50 أدوات، 2–12 ساعة.
 - `functions/sheets-booking.test.mjs`: `node functions/sheets-booking.test.mjs` (ينجح).
 
 ## الأسعار (من المالك، التفاصيل في prompt.md)
@@ -35,4 +38,5 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
 Service Account + السر، سعر زبون حوض 17، أقل ساعات تحت 4، خصم الـ 3 أيام، برا أبوظبي، الدفع والإلغاء، وهل يربط رقم الشركة الإماراتي (coexistence) بدل الرقم الأمريكي.
 
 ## الخطوة الجاية
-1. المالك يسوي Service Account ويحط السر، بعدها set_function_secret ونجرب حجز كامل على الـ Sandbox ونشيك الصف في Bookings.
+1. المالك يسوي Service Account ويحط السر، بعدها set_function_secret ونجرب حجز كامل على الـ Sandbox ونشيك الصف في BotBookings، ونجرب lookup من رقم موجود في Customers.
+2. تعارض: تاب Prices يقول أقل شي 4 ساعات، والبرومبت يسمح بأقل من 4 مع +30 توصيل. ننتظر المالك يحسم.
