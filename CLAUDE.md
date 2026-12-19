@@ -16,7 +16,7 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 - Function `save-booking` id `d4cef160-7891-49c2-aebc-9272396f2f4d`. ست أدوات بنفس الـ function_id (في flow_agent_function_tools): `lookup_customer`, `check_availability`, `save_booking` (بدون action)، `record_receipt`, `update_booking`, `notify_owner` (كلها input.action). وفي `driver_digest` للمجدول بس (يرفض إذا فيه رقم مرسل).
 - Invoke URL (للمجدول): `POST https://api.kapso.ai/platform/v1/functions/<id>/invoke` بـ X-API-Key، الـ body `{input:{action:"driver_digest"}}`. جربته 19/12 ويشتغل.
 - طريقة النشر: python يبني JSON في scratchpad، curl لـ MCP. الترتيب: update_function → deploy_function → get_function لين deployed → update_workflow (lock الحي) → publish_workflow.
-- Secrets على الـ function: `GOOGLE_SA_JSON` (مربوط). `KAPSO_API_KEY`: انطلب 19/12 بـ request_secret (connect session `01a28e7e-fac5-71e0-be29-332d1c0e311d`). بعد ما يحطه المالك: get_connect_session، بعدين set_function_secret(name=KAPSO_API_KEY). بدونه الإرسال يرجع "not_configured" والحجز يتسجل عادي.
+- Secrets على الـ function: `GOOGLE_SA_JSON` و`KAPSO_API_KEY` (الاثنين مربوطين من Secrets المشروع؛ KAPSO_API_KEY مفتاح جديد اسمه bot-function، ربطته 19/12).
 
 ## Google Sheet (شيت البوت بس)
 - «Quick Solution - WhatsApp Bot Data» id `1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc`. **لا تلمس الشيت الرئيسي `1QYnAhRY…` ولا تطلب مشاركته.** Service Account `whatsapp-bot@quicksolution-whatsapp-bot.iam.gserviceaccount.com` (Editor على هذا بس).
@@ -35,20 +35,19 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 
 ## السواق والمالك
 - الإرسال: `POST https://api.kapso.ai/meta/whatsapp/v24.0/1613571115167110/messages` بقالب، ولو فشل يحاول رسالة نصية (توصل بس داخل 24 ساعة).
-- القوالب في `templates.md`: `driver_booking` (en) و`owner_alert` (ar)، Utility. المالك يقدمها لميتا.
-- حجز اليوم، أو حجز باچر بعد 21:00: يرسل للسواق على طول. الباقي: المجدول (`scheduler/driver-digest.gs`، Apps Script كل 15 دقيقة) يرسل حجوزات باچر بعد DriverDayBeforeTime. كل حجز ينرسل ينكتب له «أُرسل للسواق» في Notes عشان ما يتكرر.
+- القوالب في `templates.md`: `driver_booking` (en) و`owner_alert` (en)، Utility. المالك يقدمها لميتا.
+- حجز اليوم، أو حجز باجر بعد 21:00: يرسل للسواق على طول. الباقي: Kapso Agent «Driver 9PM scheduler» (id `01a28e9b-0792-751f-8784-834c8bcbae46`، Haiku، بدون shell/web) بـ trigger `driver-9pm-dubai` (id `01a28e9b-645b-7232-93c4-4a1dc7b7eeea`، cron `0 21 * * *` Asia/Dubai، حد التكلفة 0.25$) يستدعي driver_digest عن طريق أداة Kapso `kapso-functions-run` (scopes: project:read, functions:read, functions:run بس). جربته 19/12 ونجح. كل حجز ينرسل ينكتب له «أُرسل للسواق» في Notes عشان ما يتكرر.
+- القوالب بالإنجليزي الاثنين (طلب المالك). ما توافق ميتا عليها، الرسالة النصية تنرفض إذا الشخص ما راسل البوت آخر 24 ساعة (جربتها للمالك 19/12: رُفضت).
 
 ## الملفات
 - `preamble.md` + `prompt.md`: البرومبت (مطابق للحي، lock 38).
 - `functions/sheets-booking.js`: كل الأدوات. `functions/sheets-booking.test.mjs`: `node functions/sheets-booking.test.mjs` (ينجح).
-- `templates.md`، `scheduler/driver-digest.gs`.
+- `templates.md`.
 
 ## ننتظر من المالك
-1. يحط KAPSO_API_KEY في رابط Kapso (بعدين أنا أربطه بالـ function).
-2. يقدم القالبين لميتا.
-3. يركب Apps Script المجدول في شيت البوت (مع KAPSO_API_KEY في Script Properties).
-4. باقي: خصم الـ 3 أيام، برا أبوظبي، سياسة الإلغاء، coexistence لرقم الشركة الإماراتي.
-5. تبويب README في الشيت يقول Status=New (قديم).
+1. يقدم القالبين لميتا. بعدها تجربة رسالة للمالك (notify_owner).
+2. باقي: خصم الـ 3 أيام، برا أبوظبي، سياسة الإلغاء، coexistence لرقم الشركة الإماراتي.
+3. تبويب README في الشيت يقول Status=New (قديم).
 
 ## أسلوب الرد (بند 11 من المالك)
 بدون إيموجي ولا تنسيق، لهجة إماراتية، سؤال واحد، التحيات المحددة. التأكيد على طول بدون «أأكد؟» (حسب مثال المالك)، عاملة وحدة افتراضياً. الإيصال: «وصلنا الإيصال، مشكور».

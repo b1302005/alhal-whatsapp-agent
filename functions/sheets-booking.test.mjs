@@ -227,6 +227,8 @@ assert.equal(tabs.BotBookings[1][BB_HEADER.indexOf("Status")], "Cancelled");
 assert.ok(tabs.BotBookings[1][BB_HEADER.indexOf("Notes")].endsWith("إلغاء 19/12/2026 10:00: سافرت"));
 assert.equal(sends[0].to, OWNER);
 assert.equal(sends[0].template.name, "owner_alert");
+assert.equal(sends[0].template.language.code, "en");
+assert.equal(sends[0].template.components[0].parameters[0].text, "Booking cancelled");
 assert.equal((await call({ action: "update_booking", kind: "cancel", details: "x" }, from("971555542215"))).error, "no_booking", "already cancelled");
 assert.equal((await call({ action: "update_booking", kind: "change", details: "x" }, from("971521000000"))).error, "multiple_bookings");
 assert.equal((await call({ action: "update_booking", kind: "change", details: "بدل 3 ساعات", booking_date: "2026-12-20" }, from("971521000000"))).status, "Changed");

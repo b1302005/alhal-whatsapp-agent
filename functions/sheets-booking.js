@@ -8,7 +8,7 @@
 
 const SHEET_ID = "1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc";
 const BOT_PHONE_ID = "1613571115167110"; // production bot number; driver/owner messages go out from it
-const TEMPLATES = { driver: { name: "driver_booking", lang: "en" }, owner: { name: "owner_alert", lang: "ar" } };
+const TEMPLATES = { driver: { name: "driver_booking", lang: "en" }, owner: { name: "owner_alert", lang: "en" } };
 const DRIVER_SENT = "أُرسل للسواق"; // Notes marker so the nightly run never sends a booking twice
 const MIN_HOURS = 1;
 const MAX_HOURS = 12;
@@ -498,7 +498,7 @@ async function updateBooking(input, body, env) {
   const r = rows[0];
   const label = status === "Cancelled" ? "إلغاء" : "تعديل";
   await updateRow(token, tabs.BotBookings[0], r._row, { Status: status, Notes: clean(`${r.Notes ? r.Notes + " | " : ""}${label} ${dubaiNow()}: ${details}`, 1000) });
-  const owner = await notifyOwner(env, settingsOf(tabs.Settings), `${label} حجز`, `${r.CustomerName || "-"} +${phone}`, `${r.BookingDate} ${r.BookingTime} - ${r.Area}`, details);
+  const owner = await notifyOwner(env, settingsOf(tabs.Settings), status === "Cancelled" ? "Booking cancelled" : "Booking change request", `${r.CustomerName || "-"} +${phone}`, `${r.BookingDate} ${r.BookingTime} - ${r.Area}`, details);
   return { ok: true, status, owner_notified: owner };
 }
 
@@ -508,7 +508,7 @@ async function ownerAlert(input, body, env) {
   const token = await googleToken(env.GOOGLE_SA_JSON);
   const tabs = await readTabs(token, ["Settings"]);
   const phone = senderPhone(body);
-  const owner = await notifyOwner(env, settingsOf(tabs.Settings), "تنبيه", `${waName(body) || "-"} +${phone || "-"}`, "-", message);
+  const owner = await notifyOwner(env, settingsOf(tabs.Settings), "Customer needs attention", `${waName(body) || "-"} +${phone || "-"}`, "-", message);
   return { ok: true, owner_notified: owner };
 }
 
@@ -553,11 +553,11 @@ function notifyDriver(env, cfg, v) {
 }
 
 function notifyOwner(env, cfg, kind, who, booking, details) {
-  const text = `تنبيه من بوت الواتساب: ${kind}\nالزبون: ${who}\nالحجز: ${booking}\nالتفاصيل: ${details}`;
+  const text = `WhatsApp bot alert: ${kind}\nCustomer: ${who}\nBooking: ${booking}\nDetails: ${details}`;
   return sendWA(env, normPhone(cfg.OwnerWhatsApp), TEMPLATES.owner, [kind, who, booking, details], text);
 }
 
-// Scheduler (owner's Apps Script, every 15 min): after DriverDayBeforeTime, sends tomorrow's confirmed bookings not sent yet.
+// Called daily at 21:00 Asia/Dubai by the Kapso agent "Driver 9PM scheduler" (trigger driver-9pm-dubai): sends tomorrow's confirmed bookings not sent yet.
 async function driverDigest(body, env) {
   if (senderPhone(body)) return { ok: false, error: "not_allowed" }; // agent calls always carry the customer's phone
   const token = await googleToken(env.GOOGLE_SA_JSON);

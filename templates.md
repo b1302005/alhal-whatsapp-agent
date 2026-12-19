@@ -1,9 +1,14 @@
-# قوالب واتساب (Meta) للبوت
+# WhatsApp templates (Meta) for the bot
 
-الاسم واللغة لازم يكونون **نفسهم بالضبط**، لأن الكود يرسل بهالأسماء. الفئة: **Utility**. على رقم البوت (+1 555-950-3401).
-لين توافق ميتا، الكود يرسل نفس الكلام كرسالة عادية، وهذي توصل بس إذا الشخص راسل البوت آخر 24 ساعة.
+Submit both on the bot number (+1 555-950-3401). The **name** and **language** must match exactly, because the code sends with them.
+Until Meta approves them, the code falls back to a plain message, which only arrives if that person messaged the bot in the last 24 hours.
 
-## 1) driver_booking (English `en`): للسواق
+## 1) Driver
+
+- Name: `driver_booking`
+- Category: Utility
+- Language: English (`en`)
+- Body:
 
 ```
 New booking for the driver:
@@ -18,16 +23,37 @@ Customer phone: {{8}}
 Please arrange the drop-off on time.
 ```
 
-أمثلة القيم (Samples): `Sun 20/12/2026 10:00 am` · `REGINE` · `Al Bateen, house 9` · `https://maps.google.com/?q=24.45,54.37` · `4` · `35 AED` · `No` · `+971501234567`
+| Variable | Sample |
+| --- | --- |
+| {{1}} | Sun 20/12/2026 10:00 am |
+| {{2}} | REGINE |
+| {{3}} | Al Bateen, house 9 |
+| {{4}} | https://maps.google.com/?q=24.45,54.37 |
+| {{5}} | 4 |
+| {{6}} | 35 AED |
+| {{7}} | No |
+| {{8}} | +971501234567 |
 
-## 2) owner_alert (Arabic `ar`): للمالك
+## 2) Owner alert
+
+- Name: `owner_alert`
+- Category: Utility
+- Language: English (`en`)
+- Body:
 
 ```
-تنبيه من بوت الواتساب: {{1}}
-الزبون: {{2}}
-الحجز: {{3}}
-التفاصيل: {{4}}
-راجع تبويب BotBookings في شيت البوت.
+WhatsApp bot alert: {{1}}
+Customer: {{2}}
+Booking: {{3}}
+Details: {{4}}
+Please check the BotBookings tab in the bot sheet.
 ```
 
-أمثلة القيم: `إلغاء حجز` · `منيرة +971501234567` · `20/12/2026 10:00 am - البطين` · `الزبون مسافر`
+| Variable | Sample |
+| --- | --- |
+| {{1}} | Booking cancelled |
+| {{2}} | Munira +971501234567 |
+| {{3}} | 20/12/2026 10:00 am - Al Bateen |
+| {{4}} | Customer is travelling |
+
+{{1}} is one of: `Booking cancelled`, `Booking change request`, `Customer needs attention`. {{4}} is written by the bot and may be in Arabic.
