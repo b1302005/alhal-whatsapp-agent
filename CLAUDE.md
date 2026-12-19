@@ -2,47 +2,53 @@
 
 الرد على المستخدم: عربي خليجي، مختصر. اقرأ هذا الملف بدل ما تعيد الاستكشاف.
 
-## الهدف
-Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزات في شيت مخصص للبوت (مو شيت AppSheet الرئيسي)، ويحوّل لموظف.
-لاحقاً: نمط داخلي (رقم المالك + رقم Andien) لقراءة بيانات العمال والدفعات والعقود، وتذكير الزبائن بعد أسبوع (قوالب Meta)، وإرسال الحجز للسواقين.
-قواعد: الزبون ما يشوف بيانات العمال أو المالية أبداً. الكتابة في الـ Sheet عبر أدوات محددة، append بس، بدون حذف أبداً.
+## الهدف (المواصفات النهائية من المالك 19/12، تلغي اللي قبلها)
+Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار، **ويأكد الحجز بنفسه** (يختار عاملة فاضية)، ويسجل الإيصالات والتعديل والإلغاء، ويرسل للسواق، وينبه المالك.
+قواعد: يقرأ بس Customers, Prices, Workers, Leave, Schedule, Availability, Settings. يكتب بس في BotBookings (append + تحديث أعمدة محددة في صفوف المرسل نفسه)، وما يحذف شي أبداً. ما يراسل العاملات أبداً. رقم الطلب ما ينعرض للزبون. أي سؤال مب عن الحجز أو الأسعار: «تواصل معنا على الرقم 0508197010». مفتاح الـ Service Account ما ينحط في الكود ولا في GitHub، بس في Secrets.
 
 ## Kapso (مشروع "Quick Solution Cleaning Services" `c0958c7e-aae8-4fef-ac6d-95cadecddd25`)
-- MCP: `https://api.kapso.ai/mcp`، مسجل في سكربت البيئة. المفتاح network secret على البيئة (الـ proxy يحقنه).
+- MCP: `https://api.kapso.ai/mcp`، مسجل في سكربت البيئة. المفتاح network secret على البيئة (الـ proxy يحقنه لـ api.kapso.ai، يعني curl بـ `X-API-Key: proxy-injected` يشتغل للـ MCP وللـ REST).
 - الأرقام:
-  - إنتاج: `+1 555-950-3401` «Quick Solution Cleaning Service»، phone_number_id `1613571115167110` (رقم أمريكي من Kapso، مو رقم الشركة الإماراتي).
-  - Sandbox: `597907523413541` (+56920403095). جلسة التستر لرقم المالك تنتهي، وتتجدد بـ create_whatsapp_sandbox_session.
-- Workflow «موظف الواتساب - الحل السريع» id `bd95a63e-4abf-4a27-bb57-3318a1465c1e`: start → agent (claude-sonnet-5-5 `1caa3ea4-…`، temp 0.3، reasoning high، debounce 4s). Triggers inbound_message على الرقمين (Sandbox `3a2a37f4-…`، إنتاج `46fa1945-…`).
-- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). اللي منشور الحين lock 34. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الـ prompt الحي بـ get_workflow_definition وقارنه بـ prompt.md.
-- Function `save-booking` id `d4cef160-7891-49c2-aebc-9272396f2f4d` (deployed). فيه أداتين بنفس الـ function_id (الـ slug بروحه ما يربط): `save_booking`، و`lookup_customer` (input `{action:"lookup_customer"}`).
-- طريقة النشر: ابني الـ JSON بـ python وارسله بـ curl لـ MCP (`X-API-Key: proxy-injected`) بدل ما تلصق البرومبت في tool call.
-- السر `GOOGLE_SA_JSON`: انطلب بـ request_secret (connect session `01a28dc7-0019-71a3-a32c-89d92927afbe`). بعد ما يحطه المالك: get_connect_session، بعدين set_function_secret(id=function، name=GOOGLE_SA_JSON، secret=GOOGLE_SA_JSON).
+  - إنتاج: `+1 555-950-3401`، phone_number_id `1613571115167110` (رقم أمريكي من Kapso). الرسائل للسواق والمالك تطلع منه (ثابت في الكود BOT_PHONE_ID).
+  - Sandbox: `597907523413541` (+56920403095).
+- Workflow id `bd95a63e-4abf-4a27-bb57-3318a1465c1e`: start → agent (claude-sonnet-5-5 `1caa3ea4-…`، temp 0.3، reasoning high، debounce 4s). Triggers inbound_message على الرقمين.
+- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). المنشور الحين **lock 36**. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الحي بـ get_workflow_definition(id) وقارنه.
+- Function `save-booking` id `d4cef160-7891-49c2-aebc-9272396f2f4d`. ست أدوات بنفس الـ function_id (في flow_agent_function_tools): `lookup_customer`, `check_availability`, `save_booking` (بدون action)، `record_receipt`, `update_booking`, `notify_owner` (كلها input.action). وفي `driver_digest` للمجدول بس (يرفض إذا فيه رقم مرسل).
+- Invoke URL (للمجدول): `POST https://api.kapso.ai/platform/v1/functions/<id>/invoke` بـ X-API-Key، الـ body `{input:{action:"driver_digest"}}`. جربته 19/12 ويشتغل.
+- طريقة النشر: python يبني JSON في scratchpad، curl لـ MCP. الترتيب: update_function → deploy_function → get_function لين deployed → update_workflow (lock الحي) → publish_workflow.
+- Secrets على الـ function: `GOOGLE_SA_JSON` (مربوط). `KAPSO_API_KEY`: انطلب 19/12 بـ request_secret (connect session `01a28e7e-fac5-71e0-be29-332d1c0e311d`). بعد ما يحطه المالك: get_connect_session، بعدين set_function_secret(name=KAPSO_API_KEY). بدونه الإرسال يرجع "not_configured" والحجز يتسجل عادي.
 
 ## Google Sheet (شيت البوت بس)
-- «Quick Solution - WhatsApp Bot Data» id `1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc`. **لا تلمس الشيت الرئيسي `1QYnAhRY…` ولا تطلب مشاركته.**
-- `Customers` (قراءة، نسخة متزامنة): CustomerID, FullName, Phone, WhatsApp, Address, HouseNumber, LocationLink, Status, PreferredWorker. الأرقام 9715xxxxxxxx.
-  - lookup_customer يدور برقم المرسل من سياق الواتساب بس (مو من الموديل). يرجع الاسم والعنوان والبيت واللوكيشن بس، بدون PreferredWorker وبدون ID.
-- `Prices` (قراءة): **المصدر الوحيد للأسعار.** الـ function يقراه في كل استدعاء: HourlyRate (35 MBZ، 45 الباقي، 45 نفس اليوم من 16:00 في كل المناطق حتى MBZ)، وCutOff 19:30، وStandardHours 4، وDeliveryFee 30، وToolsFee 50، وDiscounts «Owner only».
-  - التوصيل: إذا ساعات × عاملات < StandardHours، ينضاف DeliveryFee مرة وحدة على الحجز. ما في قانون 120 (انلغى 19/12). في الملخص وNotes: «توصيل 30».
-  - الخصم: البوت ما يعطي ولا يوعد. يقول «بنشيك مع المدير ونرد عليك»، ويكمل الحجز، ويرسل wants_discount=true (ينكتب «يطلب خصم» في Notes)، وبعدها handoff. المالك يقرر (40 أو 35 للمناطق القريبة مثل بني ياس).
-  - lookup_customer يرجع `prices` (صفوف التاب كما هي) للموديل. save_booking يرفض أي hourly_price مو موجود في HourlyRate، والساعات من 1 لين 12. المجموع = سعر × ساعات × عاملات + DeliveryFee (إذا ساعات × عاملات < StandardHours) + ToolsFee.
-  - إذا التاب ناقص، الـ function يرجع خطأ وما يكتب شي، والبوت يحوّل للمسؤول.
-  - البرومبت ما فيه ولا رقم سعر (الأمثلة فيها {سعر المنطقة}). البرومبت يذكر أسماء الأسطر (HourlyRate بمناطقها، StandardHours، DeliveryFee، ToolsFee، CutOff). إذا المالك غيّر اسم سطر، عدّل الكود والبرومبت.
-- `BotBookings` (append بس، RAW): BotBookingID, CreatedAt (DD/MM/YYYY HH:mm دبي), CustomerPhone, CustomerName, CustomerID, Area, HouseNumber, LocationLink, BookingDate DD/MM/YYYY, BookingTime «9:00 am», Hours, Tools Yes/No, HourlyPrice, TotalAmount, Status=New, Notes (عدد العاملات + التوصيل + العنوان + الملاحظات).
-- الوصول: Service Account `whatsapp-bot@quicksolution-whatsapp-bot.iam.gserviceaccount.com`، مشارك مع هذا الشيت بس (Editor). السر مربوط بالـ function (19/12).
-- الاسم: البوت ما يسأل عنه؛ الـ function ياخذه من Customers، أو من الموديل، أو من اسم الواتساب (whatsapp_context.conversation.contact_name). الزبون ما ينعطى رقم الطلب.
-- تجربة 19/12: lookup (موجود وغير موجود) نجح، وsave كتب صف تجربة `WA-MXUAH2JX` (TEST، المالك يحذفه).
+- «Quick Solution - WhatsApp Bot Data» id `1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc`. **لا تلمس الشيت الرئيسي `1QYnAhRY…` ولا تطلب مشاركته.** Service Account `whatsapp-bot@quicksolution-whatsapp-bot.iam.gserviceaccount.com` (Editor على هذا بس).
+- الـ function يقرا كل التبويبات بطلب واحد (values:batchGet).
+- `Customers`: CustomerID, FullName, Phone, WhatsApp, Address, HouseNumber, LocationLink, Status, PreferredWorker, BotNote. البحث برقم المرسل من سياق الواتساب بس. lookup يرجع الاسم والعنوان والبيت واللوكيشن وbot_note، بدون ID وبدون PreferredWorker. PreferredWorker يُستخدم داخلياً كأول اختيار للعاملة. سكربت المالك في الشيت الرئيسي يضيف الزبون الجديد كل 5 دقايق؛ البوت ما يكتب في Customers.
+- `Prices` (المصدر الوحيد للأسعار): HourlyRate «Mohamed Bin Zayed City» 35، «Other Abu Dhabi areas» 45، «Same-day requests from 16:00 …» 45؛ CutOff «Same-day after 19:30»؛ StandardHours 4؛ ToolsFee 50؛ DeliveryFee 30؛ Discounts value «Bani Yas / Shakhbout: min 40; Khalifa City: min 35» (الكود يحلل هالنص).
+  - الكود يعتمد على: سطر HourlyRate فيه «other»، وسطر فيه «same-day» ووقت HH:MM، وCutOff فيه HH:MM، وصيغة Discounts «أسماء / أسماء: min N; …». إذا تغيرت، عدّل الكود. إذا ناقص: internal_error بدون كتابة.
+  - save_booking ياخذ price_area (اسم سطر HourlyRate أو اسم من Discounts) وhourly_price، ويتحقق: نفس اليوم بعد 16:00 = سعر Same-day بالضبط؛ غير كذا بين الحد الأدنى (Discounts) وسعر المنطقة؛ أو رقم مكتوب في BotNote (سعر خاص). بعد CutOff لنفس اليوم: after_cutoff.
+  - المجموع = سعر × ساعات × عاملات + DeliveryFee (إذا ساعات × عاملات < StandardHours) + ToolsFee. Notes: «توصيل 30»، «خصم» أو «سعر خاص»، العنوان، ملاحظات.
+- `Settings` (Key, Value): DriverWhatsApp 971509143452، OwnerWhatsApp 971508197010، SupervisorWhatsApp، DriverDayBeforeTime 21:00، Bank* (أضفتها 19/12: BankMaryahName/AccountName/IBAN، BankADIBName/Account، ترجع للموديل كـ payment_accounts)، FirstBookingTime 08:00 / LastBookingTime 20:00 (للاقتراحات بس).
+- `Workers` (WorkerID, ShortName)، `Availability` (Available FALSE + Until فاضي = مب متوفرة؛ Until = مب متوفرة لين هالوقت، تاريخ بروحه = لين آخر اليوم)، `Leave` (WorkerID, StartDate, EndDate, Status؛ cancel/reject ما ينحسب)، `Schedule` (WorkerIDs فيها IDs أو أسماء).
+- التوفر: العاملة مشغولة من البداية لين البداية + الساعات + ساعة (Schedule وBotBookings.AssignedWorker، غير الملغي). الحجز الجديد بعد ياخذ ساعة زيادة. الاقتراح: كل نص ساعة بين First/LastBookingTime لمدة 14 يوم.
+- `BotBookings`: BotBookingID … Status, Notes, AssignedWorker, WorkersCount, PaymentStatus, PaymentMethod, ReceiptLink, PaymentConfirmedBy, PaymentDate. الحجز الجديد: Status=Confirmed، PaymentStatus=Unpaid. التحديث (values:batchUpdate، RAW) مسموح بس لـ Status, Notes, PaymentStatus, PaymentMethod, ReceiptLink, PaymentDate، وبس صفوف رقم المرسل.
+  - record_receipt: آخر حجز غير مدفوع للمرسل → Paid/Transfer/رابط/الوقت. update_booking: حجز المرسل اللي ما خلص → Changed/Cancelled + ملاحظة + تنبيه المالك.
+  - صفوف تجربة: WA-MXUAH2JX (TEST) وWA-MXUARFQK (تجربة نهيان، Status New). المالك يحذفها.
+
+## السواق والمالك
+- الإرسال: `POST https://api.kapso.ai/meta/whatsapp/v24.0/1613571115167110/messages` بقالب، ولو فشل يحاول رسالة نصية (توصل بس داخل 24 ساعة).
+- القوالب في `templates.md`: `driver_booking` (en) و`owner_alert` (ar)، Utility. المالك يقدمها لميتا.
+- حجز اليوم، أو حجز باچر بعد 21:00: يرسل للسواق على طول. الباقي: المجدول (`scheduler/driver-digest.gs`، Apps Script كل 15 دقيقة) يرسل حجوزات باچر بعد DriverDayBeforeTime. كل حجز ينرسل ينكتب له «أُرسل للسواق» في Notes عشان ما يتكرر.
 
 ## الملفات
-- `preamble.md` + `prompt.md`: البرومبت (مطابق للحي في Kapso).
-- `functions/sheets-booking.js`: كود save_booking + lookup_customer. الأسعار والرسوم من تبويب Prices، والساعات من 1 لين 12.
-- `functions/sheets-booking.test.mjs`: `node functions/sheets-booking.test.mjs` (ينجح).
-
-## الأسعار (من المالك، التفاصيل في prompt.md)
-مدينة محمد بن زايد 35، والباقي 45. طلبات نفس اليوم من 16:00 = 45 في كل المناطق، وبعد 19:30 تحويل. التوصيل 30 إذا الساعات × العاملات أقل من 4، والأدوات +50. كل الأرقام من تبويب Prices. الفصال: «بنشيك مع المدير» + «يطلب خصم» في Notes. زبون واحد في MBZ حوض 17 سعره خاص، فيتحول.
+- `preamble.md` + `prompt.md`: البرومبت (مطابق للحي، lock 36).
+- `functions/sheets-booking.js`: كل الأدوات. `functions/sheets-booking.test.mjs`: `node functions/sheets-booking.test.mjs` (ينجح).
+- `templates.md`، `scheduler/driver-digest.gs`.
 
 ## ننتظر من المالك
-سعر زبون حوض 17، خصم الـ 3 أيام، برا أبوظبي، الدفع والإلغاء، وهل يربط رقم الشركة الإماراتي (coexistence) بدل الرقم الأمريكي.
+1. يحط KAPSO_API_KEY في رابط Kapso (بعدين أنا أربطه بالـ function).
+2. يقدم القالبين لميتا.
+3. يركب Apps Script المجدول في شيت البوت (مع KAPSO_API_KEY في Script Properties).
+4. باقي: خصم الـ 3 أيام، برا أبوظبي، سياسة الإلغاء، coexistence لرقم الشركة الإماراتي.
+5. تبويب README في الشيت يقول Status=New (قديم).
 
 ## الخطوة الجاية
-1. تجربة واتساب حقيقية نجحت 19/12 (WA-MXUARFQK). بعد تعديل الاسم ورقم الطلب: تجربة ثانية من رقم جديد.
+تجربة واتساب كاملة: حجز → تأكيد بالحسابات → صورة إيصال → إلغاء.
