@@ -3,7 +3,8 @@
 // Secret required: GOOGLE_SA_JSON (service account key JSON; only this sheet is shared with its email as Editor).
 
 const SHEET_ID = "1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc";
-// Prices come only from the Prices tab (HourlyRate rows, MinimumHours, ToolsFee), read on every call.
+// Prices come only from the Prices tab (HourlyRate rows, StandardHours, DeliveryFee, ToolsFee), read on every call.
+const MIN_HOURS = 1; // under StandardHours is allowed, it just pays DeliveryFee
 const MAX_HOURS = 12;
 const MAX_WORKERS = 10;
 
@@ -123,20 +124,23 @@ async function loadPrices(token) {
   const rows = (await sheets(token, `/values/${encodeURIComponent("Prices!A1:D")}`)).values || [];
   const rules = rows.slice(1).filter((r) => r[0]).map(([rule, area = "", value = "", notes = ""]) => ({ rule, area, value, notes }));
   const num = (r) => Number(String(r.value).trim());
-  const rates = rules.filter((r) => r.rule === "HourlyRate").map(num).filter((n) => n > 0);
+  const rates = [...new Set(rules.filter((r) => r.rule === "HourlyRate").map(num).filter((n) => n > 0))];
   const one = (name) => num(rules.find((r) => r.rule === name) || {});
-  const minHours = one("MinimumHours");
+  const standardHours = one("StandardHours");
+  const deliveryFee = one("DeliveryFee");
   const toolsFee = one("ToolsFee");
   // Refuse to price anything if the tab is broken; the agent hands off instead.
-  if (!rates.length || !(minHours > 0) || !(toolsFee >= 0)) throw new Error("Prices tab is missing HourlyRate, MinimumHours or ToolsFee");
-  return { rules, rates, minHours, toolsFee };
+  if (!rates.length || !(standardHours > 0) || !(deliveryFee >= 0) || !(toolsFee >= 0)) {
+    throw new Error("Prices tab is missing HourlyRate, StandardHours, DeliveryFee or ToolsFee");
+  }
+  return { rules, rates, standardHours, deliveryFee, toolsFee };
 }
 
 // ---------- Booking ----------
 
 const clean = (s, max) => String(s == null ? "" : s).replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
 
-function validate(input, prices) {
+function validate(input, prices) { // prices: { rates }
   const errors = [];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date || "")) errors.push("date must be YYYY-MM-DD");
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time || "")) errors.push("time must be HH:MM (24h)");
@@ -144,14 +148,17 @@ function validate(input, prices) {
   const hours = Number(input.hours);
   const rate = Number(input.hourly_price);
   if (!Number.isInteger(workers) || workers < 1 || workers > MAX_WORKERS) errors.push(`workers_count must be 1-${MAX_WORKERS}`);
-  if (!Number.isInteger(hours) || hours < prices.minHours || hours > MAX_HOURS) errors.push(`hours must be ${prices.minHours}-${MAX_HOURS}`);
+  if (!Number.isInteger(hours) || hours < MIN_HOURS || hours > MAX_HOURS) errors.push(`hours must be ${MIN_HOURS}-${MAX_HOURS}`);
   if (!prices.rates.includes(rate)) errors.push(`hourly_price must be one of ${prices.rates.join(", ")}`);
   if (!String(input.area || "").trim()) errors.push("area is required");
   return { errors, workers, hours, rate };
 }
 
-function computeTotal({ rate, hours, workers, withTools, toolsFee }) {
-  return rate * hours * workers + (withTools ? toolsFee : 0);
+const needsDelivery = (hours, prices) => hours < prices.standardHours;
+
+// Delivery and tools are per booking, not per worker.
+function computeTotal({ rate, hours, workers, withTools }, prices) {
+  return rate * hours * workers + (needsDelivery(hours, prices) ? prices.deliveryFee : 0) + (withTools ? prices.toolsFee : 0);
 }
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -173,7 +180,7 @@ async function saveBooking(input, body, env) {
 
   const phone = senderPhone(body);
   const withTools = input.with_tools === true;
-  const total = computeTotal({ rate, hours, workers, withTools, toolsFee: prices.toolsFee });
+  const total = computeTotal({ rate, hours, workers, withTools }, prices);
   const header = ((await sheets(token, `/values/${encodeURIComponent("BotBookings!1:1")}`)).values || [[]])[0];
   if (!header.includes("BotBookingID")) throw new Error("BotBookings header row not found");
   const customer = await findCustomer(token, phone);
@@ -181,6 +188,7 @@ async function saveBooking(input, body, env) {
   const bookingId = `WA-${Date.now().toString(36).toUpperCase()}`;
   const notes = [
     workers > 1 ? `${workers} عاملات` : "",
+    needsDelivery(hours, prices) ? `توصيل ${prices.deliveryFee}` : "",
     input.address ? `العنوان: ${input.address}` : "",
     input.notes || "",
   ].filter(Boolean).join(" | ");
