@@ -10,6 +10,18 @@ const customers = [
   ["CUS001", "منيرة", "971506896868", "971506896868", "البطين - فلة 9", "9", "https://maps.app.goo.gl/a", "Active"],
   ["CUS002", "Other", "971555542215", "971555542215", "MBZ", "16", "https://maps.app.goo.gl/b", "Active", "WORKER NAME"],
 ];
+const PRICES = [
+  ["Rule", "Area", "Value", "Notes"],
+  ["HourlyRate", "Mohamed Bin Zayed City", "35", "AED per hour"],
+  ["HourlyRate", "Other Abu Dhabi areas", "45", ""],
+  ["HourlyRate", "Same-day from 17:30 (any area)", "45", ""],
+  ["CutOff", "Same-day after 19:30", "—", "Do not confirm"],
+  ["MinimumHours", "All", "4", "Hours per visit"],
+  ["ToolsFee", "All", "50", ""],
+  ["Discounts", "All", "No", ""],
+  [],
+];
+let pricesTab = PRICES;
 const calls = [];
 globalThis.fetch = async (url, init = {}) => {
   calls.push({ url, init });
@@ -19,16 +31,16 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.includes(":append")) return ok({});
   if (url.includes("Customers")) return ok({ values: customers });
   if (url.includes("BotBookings")) return ok({ values: [header] });
+  if (url.includes("Prices")) return ok({ values: pricesTab });
   throw new Error("unexpected fetch " + url);
 };
 const mod = new Function(`${src}; return { handler, computeTotal, validate, normPhone, ampm, ddmmyyyy };`)();
 const appends = () => calls.filter((c) => c.url.includes(":append"));
 
-// pricing rules from prompt section 4
-assert.equal(mod.computeTotal({ rate: 45, hours: 4, workers: 1, withTools: false }), 180);
-assert.equal(mod.computeTotal({ rate: 45, hours: 4, workers: 1, withTools: true }), 230);
-assert.equal(mod.computeTotal({ rate: 45, hours: 2, workers: 1, withTools: false }), 120); // +30 delivery under 4h
-assert.equal(mod.computeTotal({ rate: 35, hours: 5, workers: 2, withTools: false }), 350);
+// total = rate x hours x workers (+ tools fee). No delivery fee.
+assert.equal(mod.computeTotal({ rate: 45, hours: 4, workers: 1, withTools: false, toolsFee: 50 }), 180);
+assert.equal(mod.computeTotal({ rate: 45, hours: 4, workers: 1, withTools: true, toolsFee: 50 }), 230);
+assert.equal(mod.computeTotal({ rate: 35, hours: 5, workers: 2, withTools: false, toolsFee: 50 }), 350);
 
 // formats the sheet expects
 assert.equal(mod.normPhone("+971 50 689 6868"), "971506896868");
@@ -41,7 +53,9 @@ assert.equal(mod.ampm("12:00"), "12:00 pm");
 assert.equal(mod.ddmmyyyy("2026-12-05"), "05/12/2026");
 
 // validation
-assert.ok(mod.validate({ date: "2026-1-2", time: "25:00", workers_count: 0, hours: 1, hourly_price: 30 }).errors.length >= 6);
+const tab = { rates: [35, 45], minHours: 4 };
+assert.ok(mod.validate({ date: "2026-1-2", time: "25:00", workers_count: 0, hours: 1, hourly_price: 30 }, tab).errors.length >= 6);
+assert.deepEqual(mod.validate({ date: "2026-12-20", time: "10:00", workers_count: 1, hours: 3, hourly_price: 45, area: "x" }, tab).errors, ["hours must be 4-12"]);
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const env = { GOOGLE_SA_JSON: JSON.stringify({ client_email: "x@y.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) }) };
@@ -50,21 +64,27 @@ const from = (phone) => ({ execution_context: { context: { phone_number: phone }
 
 // lookup: only the sender's own record, never worker or internal fields
 const me = await call({ action: "lookup_customer" }, from("+971506896868"));
-assert.deepEqual(me, { ok: true, found: true, customer_name: "منيرة", address: "البطين - فلة 9", house_number: "9", location_link: "https://maps.app.goo.gl/a" });
+const { prices, ...meCustomer } = me;
+assert.deepEqual(meCustomer, { ok: true, found: true, customer_name: "منيرة", address: "البطين - فلة 9", house_number: "9", location_link: "https://maps.app.goo.gl/a" });
+assert.equal(prices.length, 7, "price rules come straight from the tab, blank rows skipped");
+assert.deepEqual(prices[0], { rule: "HourlyRate", area: "Mohamed Bin Zayed City", value: "35", notes: "AED per hour" });
 const other = await call({ action: "lookup_customer", phone: "971555542215" }, from("+971500000000"));
-assert.deepEqual(other, { ok: true, found: false }, "model-supplied phone must be ignored");
-assert.deepEqual(await call({ action: "lookup_customer" }), { ok: true, found: false }, "no sender, no data");
+assert.equal(other.found, false, "model-supplied phone must be ignored");
+assert.ok(!JSON.stringify(other).includes("971555542215") && !JSON.stringify(other).includes("WORKER"));
+assert.equal((await call({ action: "lookup_customer" })).found, false, "no sender, no data");
 
 const bad = await call({ date: "2026-12-20", time: "17:00", workers_count: 1, hours: 4, hourly_price: 20, customer_name: "Ali", area: "Khalidiya" });
 assert.equal(bad.error, "invalid_input");
+const short = await call({ date: "2026-12-20", time: "17:00", workers_count: 1, hours: 2, hourly_price: 45, area: "Khalidiya" });
+assert.deepEqual(short.details, ["hours must be 4-12"], "under the tab minimum is refused");
 assert.ok(!calls.some((c) => c.url.includes(":append")), "invalid input must not write");
 
 const ok = await call(
-  { date: "2026-12-20", time: "09:00", workers_count: 2, hours: 3, hourly_price: 45, with_tools: true, customer_name: "=cmd()", area: "البطين", address: "فلة 9", house_number: "9", location_link: "https://maps.google.com/?q=24.3,54.5" },
+  { date: "2026-12-20", time: "09:00", workers_count: 2, hours: 4, hourly_price: 45, with_tools: true, customer_name: "=cmd()", area: "البطين", address: "فلة 9", house_number: "9", location_link: "https://maps.google.com/?q=24.3,54.5" },
   from("+971506896868"),
 );
 assert.equal(ok.ok, true, JSON.stringify(ok));
-assert.equal(ok.total_aed, 45 * 3 * 2 + 30 + 50);
+assert.equal(ok.total_aed, 45 * 4 * 2 + 50);
 const append = calls.find((c) => c.url.includes(":append"));
 assert.ok(append.url.includes("BotBookings") && append.url.includes("valueInputOption=RAW") && append.url.includes("INSERT_ROWS"));
 const row = JSON.parse(append.init.body).values[0];
@@ -80,12 +100,10 @@ assert.equal(get("BookingDate"), "20/12/2026");
 assert.equal(get("BookingTime"), "9:00 am");
 assert.equal(get("Tools"), "Yes");
 assert.equal(get("HourlyPrice"), 45);
-assert.equal(get("TotalAmount"), 350);
+assert.equal(get("TotalAmount"), 410);
 assert.equal(get("Status"), "New");
-assert.equal(get("Notes"), "2 عاملات | توصيل 30 | العنوان: فلة 9");
+assert.equal(get("Notes"), "2 عاملات | العنوان: فلة 9");
 assert.ok(!calls.some((c) => /:clear|batchUpdate/i.test(c.url) || /DELETE|PUT|PATCH/.test(c.init.method || "")), "append-only");
-
-console.log("all tests passed");
 
 // new customer, no name asked: falls back to WhatsApp profile name; RAW keeps "=..." as plain text
 await call(
@@ -96,3 +114,19 @@ const row2 = JSON.parse(appends().at(-1).init.body).values[0];
 assert.equal(row2[header.indexOf("CustomerName")], "=Nahyan");
 assert.equal(row2[header.indexOf("CustomerID")], "");
 console.log("name fallback ok");
+
+// the tab is the only source: change it and the function follows
+pricesTab = PRICES.map((r) => (r[1] === "Mohamed Bin Zayed City" ? [r[0], r[1], "40", r[3]] : r[0] === "ToolsFee" ? ["ToolsFee", "All", "60", ""] : r));
+assert.equal((await call({ date: "2026-12-20", time: "10:00", workers_count: 1, hours: 4, hourly_price: 35, area: "MBZ" }, from("971521000000"))).error, "invalid_input");
+const r40 = await call({ date: "2026-12-20", time: "10:00", workers_count: 1, hours: 4, hourly_price: 40, with_tools: true, area: "MBZ" }, from("971521000000"));
+assert.equal(r40.total_aed, 40 * 4 + 60);
+
+// broken tab: refuse, never write a guessed price
+pricesTab = [PRICES[0]];
+const before = appends().length;
+const broken = await call({ date: "2026-12-20", time: "10:00", workers_count: 1, hours: 4, hourly_price: 45, area: "MBZ" }, from("971521000000"));
+assert.equal(broken.error, "internal_error");
+assert.equal(appends().length, before);
+assert.ok(!calls.some((c) => /:clear|batchUpdate/i.test(c.url) || /DELETE|PUT|PATCH/.test(c.init.method || "")), "append-only");
+
+console.log("all tests passed");

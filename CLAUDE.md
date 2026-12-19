@@ -13,7 +13,7 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
   - إنتاج: `+1 555-950-3401` «Quick Solution Cleaning Service»، phone_number_id `1613571115167110` (رقم أمريكي من Kapso، مو رقم الشركة الإماراتي).
   - Sandbox: `597907523413541` (+56920403095). جلسة التستر لرقم المالك تنتهي، وتتجدد بـ create_whatsapp_sandbox_session.
 - Workflow «موظف الواتساب - الحل السريع» id `bd95a63e-4abf-4a27-bb57-3318a1465c1e`: start → agent (claude-sonnet-5-5 `1caa3ea4-…`، temp 0.3، reasoning high، debounce 4s). Triggers inbound_message على الرقمين (Sandbox `3a2a37f4-…`، إنتاج `46fa1945-…`).
-- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). اللي منشور الحين lock 26. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الـ prompt الحي بـ get_workflow_definition وقارنه بـ prompt.md.
+- الـ system_prompt = `preamble.md` + `prompt.md` (بدون أول سطر). اللي منشور الحين lock 28. **المالك يعدل البرومبت أحياناً من لوحة Kapso**: قبل أي تعديل اسحب الـ prompt الحي بـ get_workflow_definition وقارنه بـ prompt.md.
 - Function `save-booking` id `d4cef160-7891-49c2-aebc-9272396f2f4d` (deployed). فيه أداتين بنفس الـ function_id (الـ slug بروحه ما يربط): `save_booking`، و`lookup_customer` (input `{action:"lookup_customer"}`).
 - طريقة النشر: ابني الـ JSON بـ python وارسله بـ curl لـ MCP (`X-API-Key: proxy-injected`) بدل ما تلصق البرومبت في tool call.
 - السر `GOOGLE_SA_JSON`: انطلب بـ request_secret (connect session `01a28dc7-0019-71a3-a32c-89d92927afbe`). بعد ما يحطه المالك: get_connect_session، بعدين set_function_secret(id=function، name=GOOGLE_SA_JSON، secret=GOOGLE_SA_JSON).
@@ -22,7 +22,10 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
 - «Quick Solution - WhatsApp Bot Data» id `1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc`. **لا تلمس الشيت الرئيسي `1QYnAhRY…` ولا تطلب مشاركته.**
 - `Customers` (قراءة، نسخة متزامنة): CustomerID, FullName, Phone, WhatsApp, Address, HouseNumber, LocationLink, Status, PreferredWorker. الأرقام 9715xxxxxxxx.
   - lookup_customer يدور برقم المرسل من سياق الواتساب بس (مو من الموديل). يرجع الاسم والعنوان والبيت واللوكيشن بس، بدون PreferredWorker وبدون ID.
-- `Prices` (قراءة): 35 MBZ، و45 الباقي، و45 لنفس اليوم من 17:30، وبعد 19:30 تحويل، وأقل حد 4 ساعات، والأدوات 50، وبدون خصومات. الكود ينسخ هذي القيم بيده وما يقرا التاب.
+- `Prices` (قراءة): **المصدر الوحيد للأسعار.** الـ function يقراه في كل استدعاء: HourlyRate (35 MBZ، 45 الباقي، 45 نفس اليوم من 17:30)، وCutOff 19:30، وMinimumHours 4، وToolsFee 50، وDiscounts No. ما في رسوم توصيل.
+  - lookup_customer يرجع `prices` (صفوف التاب كما هي) للموديل. save_booking يرفض أي hourly_price مو موجود في HourlyRate، ويرفض الساعات تحت MinimumHours. المجموع = سعر × ساعات × عاملات + ToolsFee.
+  - إذا التاب ناقص، الـ function يرجع خطأ وما يكتب شي، والبوت يحوّل للمسؤول.
+  - البرومبت ما فيه ولا رقم سعر (الأمثلة فيها {سعر المنطقة}). سطر DeliveryFee اللي انضاف 19/12 انمسح بقرار المالك.
 - `BotBookings` (append بس، RAW): BotBookingID, CreatedAt (DD/MM/YYYY HH:mm دبي), CustomerPhone, CustomerName, CustomerID, Area, HouseNumber, LocationLink, BookingDate DD/MM/YYYY, BookingTime «9:00 am», Hours, Tools Yes/No, HourlyPrice, TotalAmount, Status=New, Notes (عدد العاملات + التوصيل + العنوان + الملاحظات).
 - الوصول: Service Account `whatsapp-bot@quicksolution-whatsapp-bot.iam.gserviceaccount.com`، مشارك مع هذا الشيت بس (Editor). السر مربوط بالـ function (19/12).
 - الاسم: البوت ما يسأل عنه؛ الـ function ياخذه من Customers، أو من الموديل، أو من اسم الواتساب (whatsapp_context.conversation.contact_name). الزبون ما ينعطى رقم الطلب.
@@ -30,14 +33,14 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
 
 ## الملفات
 - `preamble.md` + `prompt.md`: البرومبت (مطابق للحي في Kapso).
-- `functions/sheets-booking.js`: كود save_booking + lookup_customer. السعر 35/45، +30 تحت 4 ساعات، +50 أدوات، 2–12 ساعة.
+- `functions/sheets-booking.js`: كود save_booking + lookup_customer. الأسعار من تبويب Prices، والساعات من MinimumHours لين 12.
 - `functions/sheets-booking.test.mjs`: `node functions/sheets-booking.test.mjs` (ينجح).
 
 ## الأسعار (من المالك، التفاصيل في prompt.md)
-مدينة محمد بن زايد 35، والباقي 45. طلبات نفس اليوم من 5:30 لين 7:30 = 45، وبعد 7:30 تحويل. أقل من 4 ساعات مسموح مع +30 توصيل (المالك حسمها، حتى لو تبويب Prices يقول أقل شي 4)، والأدوات +50. الفصال تحويل. زبون واحد في MBZ حوض 17 سعره خاص، فيتحول.
+مدينة محمد بن زايد 35، والباقي 45. طلبات نفس اليوم من 5:30 لين 7:30 = 45، وبعد 7:30 تحويل. أقل شي 4 ساعات وما نقبل أقل، وما في رسوم توصيل (قرار المالك الأخير، يلغي قاعدة +30)، والأدوات +50. كل الأرقام من تبويب Prices. الفصال تحويل. زبون واحد في MBZ حوض 17 سعره خاص، فيتحول.
 
 ## ننتظر من المالك
-سعر زبون حوض 17، أقل ساعات تحت 4، خصم الـ 3 أيام، برا أبوظبي، الدفع والإلغاء، وهل يربط رقم الشركة الإماراتي (coexistence) بدل الرقم الأمريكي.
+سعر زبون حوض 17، خصم الـ 3 أيام، برا أبوظبي، الدفع والإلغاء، وهل يربط رقم الشركة الإماراتي (coexistence) بدل الرقم الأمريكي.
 
 ## الخطوة الجاية
 1. تجربة واتساب حقيقية نجحت 19/12 (WA-MXUARFQK). بعد تعديل الاسم ورقم الطلب: تجربة ثانية من رقم جديد.

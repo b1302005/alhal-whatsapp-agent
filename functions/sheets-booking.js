@@ -3,11 +3,7 @@
 // Secret required: GOOGLE_SA_JSON (service account key JSON; only this sheet is shared with its email as Editor).
 
 const SHEET_ID = "1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc";
-// shortcut: prices mirror the Prices tab and prompt.md by hand; read the tab here if the owner starts changing it often.
-const ALLOWED_RATES = [35, 45]; // MBZ city 35, everywhere else 45
-const DELIVERY_FEE_UNDER_4H = 30;
-const TOOLS_FEE = 50;
-const MIN_HOURS = 2;
+// Prices come only from the Prices tab (HourlyRate rows, MinimumHours, ToolsFee), read on every call.
 const MAX_HOURS = 12;
 const MAX_WORKERS = 10;
 
@@ -114,17 +110,33 @@ async function findCustomer(token, phone) {
 }
 
 async function lookupCustomer(body, env) {
-  const c = await findCustomer(await googleToken(env.GOOGLE_SA_JSON), senderPhone(body));
+  const token = await googleToken(env.GOOGLE_SA_JSON);
+  const [c, prices] = await Promise.all([findCustomer(token, senderPhone(body)), loadPrices(token)]);
   // No CustomerID, status or PreferredWorker: the model only gets what it may say back to this customer.
-  if (!c) return { ok: true, found: false };
-  return { ok: true, found: true, customer_name: c.name, address: c.address, house_number: c.house, location_link: c.location };
+  const customer = c ? { found: true, customer_name: c.name, address: c.address, house_number: c.house, location_link: c.location } : { found: false };
+  return { ok: true, ...customer, prices: prices.rules };
+}
+
+// ---------- Prices ----------
+
+async function loadPrices(token) {
+  const rows = (await sheets(token, `/values/${encodeURIComponent("Prices!A1:D")}`)).values || [];
+  const rules = rows.slice(1).filter((r) => r[0]).map(([rule, area = "", value = "", notes = ""]) => ({ rule, area, value, notes }));
+  const num = (r) => Number(String(r.value).trim());
+  const rates = rules.filter((r) => r.rule === "HourlyRate").map(num).filter((n) => n > 0);
+  const one = (name) => num(rules.find((r) => r.rule === name) || {});
+  const minHours = one("MinimumHours");
+  const toolsFee = one("ToolsFee");
+  // Refuse to price anything if the tab is broken; the agent hands off instead.
+  if (!rates.length || !(minHours > 0) || !(toolsFee >= 0)) throw new Error("Prices tab is missing HourlyRate, MinimumHours or ToolsFee");
+  return { rules, rates, minHours, toolsFee };
 }
 
 // ---------- Booking ----------
 
 const clean = (s, max) => String(s == null ? "" : s).replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
 
-function validate(input) {
+function validate(input, prices) {
   const errors = [];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date || "")) errors.push("date must be YYYY-MM-DD");
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time || "")) errors.push("time must be HH:MM (24h)");
@@ -132,14 +144,14 @@ function validate(input) {
   const hours = Number(input.hours);
   const rate = Number(input.hourly_price);
   if (!Number.isInteger(workers) || workers < 1 || workers > MAX_WORKERS) errors.push(`workers_count must be 1-${MAX_WORKERS}`);
-  if (!Number.isInteger(hours) || hours < MIN_HOURS || hours > MAX_HOURS) errors.push(`hours must be ${MIN_HOURS}-${MAX_HOURS}`);
-  if (!ALLOWED_RATES.includes(rate)) errors.push(`hourly_price must be one of ${ALLOWED_RATES.join(", ")}`);
+  if (!Number.isInteger(hours) || hours < prices.minHours || hours > MAX_HOURS) errors.push(`hours must be ${prices.minHours}-${MAX_HOURS}`);
+  if (!prices.rates.includes(rate)) errors.push(`hourly_price must be one of ${prices.rates.join(", ")}`);
   if (!String(input.area || "").trim()) errors.push("area is required");
   return { errors, workers, hours, rate };
 }
 
-function computeTotal({ rate, hours, workers, withTools }) {
-  return rate * hours * workers + (hours < 4 ? DELIVERY_FEE_UNDER_4H : 0) + (withTools ? TOOLS_FEE : 0);
+function computeTotal({ rate, hours, workers, withTools, toolsFee }) {
+  return rate * hours * workers + (withTools ? toolsFee : 0);
 }
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -154,13 +166,14 @@ function dubaiNow() { // UTC+4, no DST
 }
 
 async function saveBooking(input, body, env) {
-  const { errors, workers, hours, rate } = validate(input);
+  const token = await googleToken(env.GOOGLE_SA_JSON);
+  const prices = await loadPrices(token);
+  const { errors, workers, hours, rate } = validate(input, prices);
   if (errors.length) return { ok: false, error: "invalid_input", details: errors };
 
   const phone = senderPhone(body);
   const withTools = input.with_tools === true;
-  const total = computeTotal({ rate, hours, workers, withTools });
-  const token = await googleToken(env.GOOGLE_SA_JSON);
+  const total = computeTotal({ rate, hours, workers, withTools, toolsFee: prices.toolsFee });
   const header = ((await sheets(token, `/values/${encodeURIComponent("BotBookings!1:1")}`)).values || [[]])[0];
   if (!header.includes("BotBookingID")) throw new Error("BotBookings header row not found");
   const customer = await findCustomer(token, phone);
@@ -168,7 +181,6 @@ async function saveBooking(input, body, env) {
   const bookingId = `WA-${Date.now().toString(36).toUpperCase()}`;
   const notes = [
     workers > 1 ? `${workers} عاملات` : "",
-    hours < 4 ? `توصيل ${DELIVERY_FEE_UNDER_4H}` : "",
     input.address ? `العنوان: ${input.address}` : "",
     input.notes || "",
   ].filter(Boolean).join(" | ");
