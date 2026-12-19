@@ -31,7 +31,7 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 - التوفر: العاملة مشغولة من البداية لين البداية + الساعات + ساعة (Schedule وBotBookings.AssignedWorker، غير الملغي). الحجز الجديد بعد ياخذ ساعة زيادة. الاقتراح: كل نص ساعة بين First/LastBookingTime لمدة 14 يوم.
 - `BotBookings`: BotBookingID … Status, Notes, AssignedWorker, WorkersCount, PaymentStatus, PaymentMethod, ReceiptLink, PaymentConfirmedBy, PaymentDate. الحجز الجديد: Status=Confirmed، PaymentStatus=Unpaid. التحديث (values:batchUpdate، RAW) مسموح بس لـ Status, Notes, PaymentStatus, PaymentMethod, ReceiptLink, PaymentDate، وبس صفوف رقم المرسل.
   - record_receipt: آخر حجز غير مدفوع للمرسل → Paid/Transfer/رابط/الوقت. update_booking: حجز المرسل اللي ما خلص → Changed/Cancelled + ملاحظة + تنبيه المالك.
-  - صفوف تجربة: WA-MXUAH2JX (TEST) وWA-MXUARFQK (تجربة نهيان، Status New). المالك يحذفها.
+  - 19/12: حذفت صف تجربة نهيان (WA-MXUIJM93) بطلب المالك؛ BotBookings فاضي الحين (بس العناوين).
 
 ## السواق والمالك
 - الإرسال: `POST https://api.kapso.ai/meta/whatsapp/v24.0/1613571115167110/messages` بقالب، ولو فشل يحاول رسالة نصية (توصل بس داخل 24 ساعة).
