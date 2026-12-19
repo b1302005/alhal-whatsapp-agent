@@ -24,7 +24,8 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
   - lookup_customer يدور برقم المرسل من سياق الواتساب بس (مو من الموديل). يرجع الاسم والعنوان والبيت واللوكيشن بس، بدون PreferredWorker وبدون ID.
 - `Prices` (قراءة): 35 MBZ، و45 الباقي، و45 لنفس اليوم من 17:30، وبعد 19:30 تحويل، وأقل حد 4 ساعات، والأدوات 50، وبدون خصومات. الكود ينسخ هذي القيم بيده وما يقرا التاب.
 - `BotBookings` (append بس، RAW): BotBookingID, CreatedAt (DD/MM/YYYY HH:mm دبي), CustomerPhone, CustomerName, CustomerID, Area, HouseNumber, LocationLink, BookingDate DD/MM/YYYY, BookingTime «9:00 am», Hours, Tools Yes/No, HourlyPrice, TotalAmount, Status=New, Notes (عدد العاملات + التوصيل + العنوان + الملاحظات).
-- الوصول: Service Account، يتشارك مع هذا الشيت بس بصلاحية Editor. **المالك ما سواه للحين.**
+- الوصول: Service Account `whatsapp-bot@quicksolution-whatsapp-bot.iam.gserviceaccount.com`، مشارك مع هذا الشيت بس (Editor). السر مربوط بالـ function (19/12).
+- تجربة 19/12: lookup (موجود وغير موجود) نجح، وsave كتب صف تجربة `WA-MXUAH2JX` (TEST، المالك يحذفه).
 
 ## الملفات
 - `preamble.md` + `prompt.md`: البرومبت (مطابق للحي في Kapso).
@@ -35,7 +36,7 @@ Agent واتساب يرد على الزبائن 24/7، ويسجل الحجوزا
 مدينة محمد بن زايد 35، والباقي 45. طلبات نفس اليوم من 5:30 لين 7:30 = 45، وبعد 7:30 تحويل. أقل من 4 ساعات مسموح مع +30 توصيل (المالك حسمها، حتى لو تبويب Prices يقول أقل شي 4)، والأدوات +50. الفصال تحويل. زبون واحد في MBZ حوض 17 سعره خاص، فيتحول.
 
 ## ننتظر من المالك
-Service Account + السر، سعر زبون حوض 17، أقل ساعات تحت 4، خصم الـ 3 أيام، برا أبوظبي، الدفع والإلغاء، وهل يربط رقم الشركة الإماراتي (coexistence) بدل الرقم الأمريكي.
+سعر زبون حوض 17، أقل ساعات تحت 4، خصم الـ 3 أيام، برا أبوظبي، الدفع والإلغاء، وهل يربط رقم الشركة الإماراتي (coexistence) بدل الرقم الأمريكي.
 
 ## الخطوة الجاية
-1. المالك يسوي Service Account ويحط السر، بعدها set_function_secret ونجرب حجز كامل على الـ Sandbox ونشيك الصف في BotBookings، ونجرب lookup من رقم موجود في Customers.
+1. تجربة من الواتساب نفسه (رقم الإنتاج +1 555-950-3401): محادثة حجز كاملة، بعدها نشيك list_workflow_executions والصف في BotBookings.
