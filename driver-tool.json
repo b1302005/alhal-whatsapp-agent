@@ -1,0 +1,17 @@
+{
+  "name": "driver_update",
+  "description": "Driver only. Records that a worker was dropped off, finished, or was extended. Works only when the message comes from the driver's number.",
+  "function_id": "d4cef160-7891-49c2-aebc-9272396f2f4d",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "action": { "type": "string", "enum": ["driver_update"] },
+      "event": { "type": "string", "enum": ["dropped_off", "finished", "extended"] },
+      "code": { "type": "string", "description": "4-character booking code from the button or message. Omit if absent." },
+      "worker": { "type": "string", "description": "Worker name, only if the driver wrote one." },
+      "hours": { "type": "number", "description": "Extra hours only, for extended." },
+      "time": { "type": "string", "description": "HH:MM 24h finish time, only if the driver stated one." }
+    },
+    "required": ["action", "event"]
+  }
+}

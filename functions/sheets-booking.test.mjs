@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 
 const src = readFileSync(new URL("./sheets-booking.js", import.meta.url), "utf8");
-const BB_HEADER = ["BotBookingID", "CreatedAt", "CustomerPhone", "CustomerName", "CustomerID", "Area", "HouseNumber", "LocationLink", "BookingDate", "BookingTime", "Hours", "Tools", "HourlyPrice", "TotalAmount", "Status", "Notes", "AssignedWorker", "WorkersCount", "PaymentStatus", "PaymentMethod", "ReceiptLink", "PaymentConfirmedBy", "PaymentDate"];
+const BB_HEADER = ["BotBookingID", "CreatedAt", "CustomerPhone", "CustomerName", "CustomerID", "Area", "HouseNumber", "LocationLink", "BookingDate", "BookingTime", "Hours", "Tools", "HourlyPrice", "TotalAmount", "Status", "Notes", "AssignedWorker", "WorkersCount", "PaymentStatus", "PaymentMethod", "ReceiptLink", "PaymentConfirmedBy", "PaymentDate", "DroppedOffAt", "EndTime", "FinishedAt", "DriverAskedAt", "DriverAlertedAt"];
 const PRICES = [
   ["Rule", "Area", "Value", "Notes"],
   ["HourlyRate", "Mohamed Bin Zayed City", "35", "AED per hour"],
@@ -35,6 +35,7 @@ const freshTabs = () => ({
 });
 let tabs = freshTabs();
 let sendOk = { template: true, text: true };
+const missingTemplates = new Set();
 const calls = [];
 const sends = [];
 const NOW = (d, hh, mm = 0) => Date.UTC(2026, 11, d, hh - 4, mm); // Dubai wall time -> epoch ms
@@ -48,7 +49,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith("https://api.kapso.ai/meta/whatsapp/")) {
     const msg = JSON.parse(init.body);
     sends.push(msg);
-    return ok({}, sendOk[msg.type] ? 200 : 400);
+    return ok({}, sendOk[msg.type] === false || (msg.template && missingTemplates.has(msg.template.name)) ? 400 : 200);
   }
   if (!url.includes("1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc")) throw new Error("wrong sheet " + url);
   if (url.includes("/values:batchGet?")) {
@@ -63,7 +64,7 @@ globalThis.fetch = async (url, init = {}) => {
     for (const d of JSON.parse(init.body).data) {
       const m = d.range.match(/^BotBookings!([A-Z]+)(\d+)$/);
       assert.ok(m, "updates only touch single BotBookings cells: " + d.range);
-      tabs.BotBookings[+m[2] - 1][m[1].charCodeAt(0) - 65] = d.values[0][0];
+      tabs.BotBookings[+m[2] - 1][[...m[1]].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1] = d.values[0][0];
     }
     return ok({});
   }
@@ -190,11 +191,13 @@ assert.equal(lastRow().CustomerName, "منيرة");
 // ---- same day: driver gets it at once (template), Notes marked; worker numbers never messaged
 sends.length = 0;
 r = await call(booking({ date: "2026-12-19", time: "13:00", hourly_price: 35, price_area: "Mohamed Bin Zayed City" }), from("971521000000"));
-assert.equal(r.driver, "sent");
+assert.equal(r.driver, "sent_template");
 assert.deepEqual(sends.map((x) => x.to), [OWNER, DRIVER]);
-assert.deepEqual(sends[0].template, sends[1].template, "owner copy is the same message");
-assert.equal(sends[1].template.name, "driver_booking");
-assert.deepEqual(sends[1].template.components[0].parameters.map((p) => p.text), ["Sat 19/12/2026 1:00 pm", "ANA", "البطين", "-", "4", "35 AED", "No", "+971521000000"]);
+assert.equal(sends[0].template.name, "driver_booking");
+assert.equal(sends[1].template.name, "driver_booking_buttons");
+assert.equal(sends[1].template.components[0].parameters[8].text, lastRow().BotBookingID.slice(-4), "booking code in the driver message");
+assert.deepEqual(sends[1].template.components.slice(1).map((c) => c.parameters[0].payload.split(":")[0]), ["dropped_off", "finished", "extended"]);
+assert.deepEqual(sends[0].template.components[0].parameters.map((p) => p.text), ["Sat 19/12/2026 1:00 pm", "ANA", "البطين", "-", "4", "35 AED", "No", "+971521000000"]);
 assert.equal(lastRow().Notes, "أُرسل للسواق");
 
 // template not approved yet -> plain text fallback
@@ -249,7 +252,7 @@ assert.equal(sends.length, 1);
 assert.equal(sends[0].to, DRIVER);
 assert.equal((await call({ action: "driver_digest" })).due, 0, "never twice");
 // a booking for tomorrow made after 21:00 goes straight to the driver
-assert.equal((await call(booking({ time: "15:00" }), from("971521000000"))).driver, "sent");
+assert.equal((await call(booking({ time: "15:00" }), from("971521000000"))).driver, "sent_template");
 
 // ---- TestWhatsApp: booking saved as Test, no driver message, worker not held, owner alert marked TEST
 tabs.Settings.push(["TestWhatsApp", "0521788025"]);
@@ -267,6 +270,186 @@ assert.equal(r.ok, true, "a test booking does not hold the worker");
 r = await call({ action: "update_booking", kind: "cancel", details: "test", booking_date: "2026-12-21" }, from("971521788025"));
 assert.equal(r.status, "Cancelled");
 assert.equal(sends.at(-1).template.components[0].parameters[0].text, "TEST Booking cancelled");
+
+// ---- driver tracking
+{
+  const savedTabs = tabs;
+  const kv = new Map();
+  env.KV = { put: async (k, v) => void kv.set(k, v), get: async (k) => kv.get(k) ?? null };
+  const TEST = "971521788025"; // stands in for the driver on Test bookings
+  const ALERT = "971521788025";
+  const CUST = "971521000000";
+  const col = (row, h) => row[BB_HEADER.indexOf(h)];
+  const drv = (input, phone = DRIVER) => call({ action: "driver_update", ...input }, from(phone));
+  const reset = () => {
+    tabs = freshTabs();
+    tabs.Settings.push(["DriverAlertWhatsApp", ALERT]);
+    kv.clear();
+    sends.length = 0;
+    now = NOW(22, 9);
+  };
+  const book = async (over = {}, phone = CUST) => {
+    now += 1; // distinct booking ids
+    const r = await call(booking({ date: "2026-12-22", time: "10:00", ...over }), from(phone));
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return { row: tabs.BotBookings.at(-1), code: lastRow().BotBookingID.slice(-4) };
+  };
+  const free = async (worker, time) => (await call({ action: "check_availability", date: "2026-12-22", time, hours: 2, workers_count: 1, preferred_worker: worker }, from("971599000000"))).ok;
+
+  // only the driver's own number; lookup says who he is and gives no prices
+  reset();
+  assert.equal((await drv({ event: "finished" }, CUST)).error, "not_allowed");
+  assert.equal((await drv({ event: "finished" }, "")).error, "not_allowed");
+  assert.deepEqual(await call({ action: "lookup_customer" }, from(DRIVER)), { ok: true, role: "driver" });
+
+  // window: template before he writes, buttons with the code after, template again after 24h
+  reset();
+  let b = await book();
+  assert.equal(sends.at(-1).type, "template");
+  await call({ action: "lookup_customer" }, from(DRIVER));
+  b = await book({ preferred_worker: "BEA" });
+  const btn = sends.at(-1);
+  assert.equal(btn.to, DRIVER);
+  assert.deepEqual(btn.interactive.action.buttons.map((x) => x.reply.title), [`Dropped off ${b.code}`, `Finished ${b.code}`, `Extended ${b.code}`]);
+  assert.ok(btn.interactive.action.buttons.every((x) => x.reply.title.length <= 20 && x.reply.id.endsWith(col(b.row, "BotBookingID"))));
+  now += 24 * 3600e3;
+  assert.equal((await call(booking({ date: "2026-12-23", time: "12:00" }), from(CUST))).driver, "sent_template");
+  missingTemplates.add("driver_booking_buttons");
+  assert.equal((await call(booking({ date: "2026-12-23", time: "12:00" }), from(CUST))).driver, "sent", "old template still delivers until the new one is approved");
+  missingTemplates.clear();
+
+  // dropped off, then finished early by button code: free one hour after the real finish
+  reset();
+  b = await book({ preferred_worker: "ANA" });
+  now = NOW(22, 9, 50);
+  assert.equal((await drv({ event: "dropped_off", code: b.code })).ok, true);
+  assert.equal(col(b.row, "DroppedOffAt"), "22/12/2026 9:50 am");
+  assert.equal((await drv({ event: "finished", code: b.code })).error, "no_open_booking", "cannot finish before it starts");
+  now = NOW(22, 13);
+  assert.equal(await free("ANA", "14:00"), false, "planned end 2 pm + 1h");
+  let u = await drv({ event: "finished", code: b.code });
+  assert.deepEqual([u.finished, u.finished_at, u.available_from, u.still_working], [["ANA"], "1:00 pm", "2:00 pm", []]);
+  assert.equal(col(b.row, "FinishedAt"), "ANA @ 22/12/2026 1:00 pm");
+  assert.equal(await free("ANA", "13:30"), false);
+  assert.equal(await free("ANA", "14:00"), true);
+  assert.equal((await drv({ event: "finished", code: b.code })).error, "already_finished", "second tap changes nothing");
+
+  // free text by name: two bookings of the same worker -> ask which; unknown name -> ask; reported time
+  reset();
+  b = await book({ time: "09:30", hours: 1, preferred_worker: "ANA" });
+  const b2 = await book({ time: "12:00", hours: 1, preferred_worker: "ANA" });
+  now = NOW(22, 13, 30);
+  u = await drv({ event: "finished", worker: "ana" });
+  assert.equal(u.error, "multiple_bookings");
+  assert.deepEqual(u.open_bookings.map((x) => x.code), [b.code, b2.code]);
+  assert.equal((await drv({ event: "finished", worker: "Zed" })).error, "worker_not_found");
+  assert.equal((await drv({ event: "finished" })).error, "multiple_bookings", "bare Finished with two open");
+  assert.equal(col(b.row, "FinishedAt") || "", "");
+  u = await drv({ event: "finished", worker: "Ana", code: b2.code, time: "13:10" });
+  assert.equal(u.finished_at, "1:10 pm");
+  assert.equal((await drv({ event: "finished", code: b.code, time: "15:00" })).error, "invalid_input", "future time");
+  assert.equal((await drv({ event: "finished", worker: "Ana" })).code, b.code, "one left, no question");
+
+  // two workers in one booking, one finishes first
+  reset();
+  b = await book({ workers_count: 2, hours: 2 });
+  now = NOW(22, 11, 30);
+  assert.deepEqual((await drv({ event: "finished", worker: "BEA" })).still_working, ["ANA"]);
+  assert.equal(await free("BEA", "12:30"), true);
+  assert.equal(await free("ANA", "12:30"), false);
+  assert.deepEqual((await drv({ event: "finished" })).finished, ["ANA"]);
+
+  // extension: asks hours, moves the end, conflict alert
+  reset();
+  b = await book({ hours: 2, preferred_worker: "ANA" });
+  tabs.Schedule.push(["BK-9", "22/12/2026", "2:00 pm", "4", "W1", "Confirmed", "Yas"]);
+  now = NOW(22, 11, 45);
+  sends.length = 0;
+  assert.equal((await drv({ event: "extended", code: b.code })).error, "hours_required");
+  assert.equal((await drv({ event: "extended", code: b.code, hours: 20 })).error, "invalid_input");
+  u = await drv({ event: "extended", code: b.code, hours: 1 });
+  assert.deepEqual([u.new_end, u.conflict], ["1:00 pm", false], "1 pm + 1h travel = 2 pm exactly, no clash");
+  assert.equal(sends.length, 0);
+  u = await drv({ event: "extended", code: b.code, hours: 0.5 });
+  assert.deepEqual([u.new_end, u.conflict, u.owner_notified], ["1:30 pm", true, "sent"]);
+  assert.equal(sends[0].to, ALERT);
+  assert.ok(sends[0].template.components[0].parameters[3].text.includes("ANA: Tue 22/12/2026 2:00 pm Yas"));
+  assert.equal(col(b.row, "EndTime"), "22/12/2026 1:30 pm");
+  assert.equal(col(b.row, "TotalAmount"), 45 * 2 + 30, "price is not touched");
+
+  // follow-up: ask at +15, alert at +30, once each, then not available that day, tomorrow fine; late reply frees her
+  reset();
+  b = await book({ hours: 2, preferred_worker: "ANA" }); // ends 12:00
+  const tick = async (h, m) => ((now = NOW(22, h, m)), (sends.length = 0), call({ action: "driver_followup" }));
+  assert.equal((await call({ action: "driver_followup" }, from(DRIVER))).error, "not_allowed");
+  assert.deepEqual((await tick(12, 14)).asked, []);
+  assert.deepEqual((await tick(12, 15)).asked, [`${b.code}:sent_template`]);
+  assert.equal(sends[0].template.name, "driver_finish_check");
+  assert.deepEqual((await tick(12, 25)), { ok: true, asked: [], alerted: [] });
+  assert.equal(await free("ANA", "13:00"), true, "not blocked until the alert");
+  assert.deepEqual((await tick(12, 30)).alerted, [`${b.code}:sent`]);
+  assert.equal(sends[0].to, ALERT);
+  assert.equal(await free("ANA", "16:00"), false, "unconfirmed: not available today");
+  assert.equal((await call({ action: "check_availability", date: "2026-12-23", time: "10:00", hours: 2, workers_count: 1, preferred_worker: "ANA" })).ok, true);
+  assert.deepEqual(await tick(12, 35), { ok: true, asked: [], alerted: [] });
+  assert.equal((await drv({ event: "finished", worker: "ANA" })).ok, true);
+  assert.equal(await free("ANA", "16:00"), true);
+
+  // extending after the question restarts the clock; the question uses buttons inside 24h
+  reset();
+  b = await book({ hours: 2, preferred_worker: "ANA" });
+  await tick(12, 15);
+  await drv({ event: "extended", code: b.code, hours: 1 });
+  assert.deepEqual((await tick(12, 45)), { ok: true, asked: [], alerted: [] });
+  assert.deepEqual((await tick(13, 15)).asked, [`${b.code}:sent_buttons`]);
+  assert.deepEqual(sends[0].interactive.action.buttons.map((x) => x.reply.title), [`Finished ${b.code}`, `Extended ${b.code}`]);
+
+  // failed question still leads to an alert; failed alert is retried; cancelled booking is left alone; typed-by-hand finish works
+  reset();
+  b = await book({ hours: 2, preferred_worker: "ANA" });
+  sendOk = { template: false, text: false };
+  await tick(12, 15);
+  await tick(12, 30);
+  assert.equal(col(b.row, "DriverAlertedAt") || "", "");
+  sendOk = { template: true, text: true };
+  assert.equal((await tick(12, 35)).alerted.length, 1);
+  b.row[BB_HEADER.indexOf("FinishedAt")] = "22/12/2026 12:20 pm";
+  assert.equal(await free("ANA", "13:30"), true);
+  const c = await book({ time: "14:00", hours: 1, preferred_worker: "BEA" });
+  c.row[BB_HEADER.indexOf("Status")] = "Cancelled";
+  assert.deepEqual(await tick(15, 30), { ok: true, asked: [], alerted: [] });
+
+  // test number plays the driver on Test bookings only; the real driver gets nothing
+  reset();
+  tabs.Settings.push(["TestWhatsApp", TEST], ["TestDriverWhatsApp", TEST]);
+  b = await book({ hours: 2 }, TEST);
+  assert.equal(col(b.row, "Status"), "Test");
+  assert.deepEqual(sends.map((x) => x.to), [OWNER, TEST]);
+  const real = await book({ hours: 2 });
+  now = NOW(22, 11);
+  assert.equal((await drv({ event: "finished", code: real.code }, TEST)).error, "no_open_booking", "test number cannot touch real bookings");
+  assert.equal((await drv({ event: "finished", code: b.code })).error, "no_open_booking", "real driver does not see test bookings");
+  assert.equal((await call({ action: "lookup_customer" }, from(TEST))).test_driver, true);
+  await tick(12, 15);
+  assert.deepEqual(sends.map((x) => x.to).sort(), [DRIVER, TEST].sort());
+  await tick(12, 30);
+  assert.ok(sends.some((x) => x.template.components[0].parameters[0].text.startsWith("TEST ")));
+  assert.equal((await drv({ event: "finished" }, TEST)).ok, true);
+
+  // sheet without the new columns: bookings keep working, tracking refuses clearly
+  reset();
+  tabs.BotBookings = [BB_HEADER.slice(0, 23)];
+  await book();
+  assert.equal((await drv({ event: "finished" })).error, "internal_error");
+  assert.equal((await call({ action: "driver_followup" })).error, "internal_error");
+  sends.length = 0;
+  tabs = savedTabs;
+  now = NOW(19, 21, 5);
+}
+
+// ---- small studio in MBZ: owner waives delivery
+r = await call(booking({ date: "2026-12-28", hours: 2, hourly_price: 35, price_area: "Mohamed Bin Zayed City", notes: "مراعاة استوديو" }), from("971521000000"));
+assert.deepEqual([r.total_aed, r.delivery_aed], [70, 0]);
 
 // ---- never message anyone but the driver and the owner
 const workerPhones = new Set(freshTabs().Availability.map((x) => x[2]).filter(Boolean));

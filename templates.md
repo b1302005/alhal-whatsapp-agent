@@ -73,3 +73,30 @@ Please check the BotBookings tab in the bot sheet.
 ```
 
 - Quick reply button: «ابا احجز» (tapping it messages the bot and starts a booking).
+
+## 4) Driver booking with buttons
+
+- Name: `driver_booking_buttons` · Category: Utility · Language: English (`en`)
+- Body: same as `driver_booking` above, with the last line replaced by:
+
+```
+Booking code: {{9}}
+Please press a button when the status changes.
+```
+
+- {{9}} sample: `6T52`
+- Quick reply buttons, in this order: `Dropped off`, `Finished`, `Extended`
+
+## 5) Driver finish check
+
+- Name: `driver_finish_check` · Category: Utility · Language: English (`en`)
+- Body:
+
+```
+Is {{1}} finished?
+Booking {{2}} in {{3}}, end time {{4}}.
+Please press a button to update.
+```
+
+- Samples: `JONNA`, `6T52`, `Al Bateen`, `2:00 pm`
+- Quick reply buttons, in this order: `Finished`, `Extended`
