@@ -226,7 +226,9 @@ assert.equal(tabs.BotBookings.length, n, "no new rows");
 now = NOW(19, 10);
 sends.length = 0;
 r = await call({ action: "update_booking", kind: "cancel", details: "سافرت" }, from("971555542215"));
-assert.deepEqual(r, { ok: true, status: "Cancelled", owner_notified: "sent" });
+assert.equal(r.status, "Cancelled");
+assert.equal(r.owner_notified, "sent");
+assert.equal(r.driver_notified, undefined);
 assert.equal(tabs.BotBookings[1][BB_HEADER.indexOf("Status")], "Cancelled");
 assert.ok(tabs.BotBookings[1][BB_HEADER.indexOf("Notes")].endsWith("إلغاء 19/12/2026 10:00: سافرت"));
 assert.equal(sends[0].to, OWNER);
@@ -435,6 +437,39 @@ assert.equal(sends.at(-1).template.components[0].parameters[0].text, "TEST Booki
   await tick(12, 30);
   assert.ok(sends.some((x) => x.template.components[0].parameters[0].text.startsWith("TEST ")));
   assert.equal((await drv({ event: "finished" }, TEST)).ok, true);
+
+  // cancellation: driver told only if he already has the booking; failure is raised to the owner; buttons on it are dead
+  reset();
+  const cancel = (date) => call({ action: "update_booking", kind: "cancel", details: "x", booking_date: date }, from(CUST));
+  b = await book({ preferred_worker: "ANA", house_number: "25" });
+  sends.length = 0;
+  u = await cancel("2026-12-22");
+  assert.deepEqual([u.owner_notified, u.driver_notified], ["sent", "sent"]);
+  assert.deepEqual(sends.map((x) => [x.to, x.template.name]), [[OWNER, "owner_alert"], [DRIVER, "driver_booking_cancelled"]]);
+  assert.deepEqual(sends[1].template.components[0].parameters.map((x) => x.text), ["Tue 22/12/2026 10:00 am", "ANA", "البطين, house 25", b.code]);
+  now = NOW(22, 11);
+  assert.equal((await drv({ event: "finished", code: b.code })).error, "no_open_booking");
+  reset();
+  await call({ action: "lookup_customer" }, from(DRIVER));
+  b = await book();
+  assert.equal((await cancel("2026-12-22")).driver_notified, "sent_text");
+  assert.ok(sends.at(-1).text.body.startsWith("Booking CANCELLED") && sends.at(-1).text.body.includes(b.code));
+  sends.length = 0;
+  assert.equal((await call(booking({ date: "2026-12-26" }), from(CUST))).driver, "scheduled");
+  sends.length = 0;
+  u = await cancel("2026-12-26");
+  assert.equal(u.driver_notified, undefined, "he never got it, so nothing to cancel");
+  assert.deepEqual(sends.map((x) => x.to), [OWNER]);
+  reset();
+  b = await book();
+  missingTemplates.add("driver_booking_cancelled");
+  sendOk = { template: true, text: false };
+  sends.length = 0;
+  assert.ok((await cancel("2026-12-22")).driver_notified.startsWith("failed"));
+  assert.equal(sends.at(-1).to, ALERT);
+  assert.equal(sends.at(-1).template.components[0].parameters[0].text, "Driver NOT told about cancellation");
+  missingTemplates.clear();
+  sendOk = { template: true, text: true };
 
   // sheet without the new columns: bookings keep working, tracking refuses clearly
   reset();

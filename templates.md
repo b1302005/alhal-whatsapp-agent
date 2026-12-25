@@ -100,3 +100,19 @@ Please press a button to update.
 
 - Samples: `JONNA`, `6T52`, `Al Bateen`, `2:00 pm`
 - Quick reply buttons, in this order: `Finished`, `Extended`
+
+## 6) Driver booking cancelled
+
+- Name: `driver_booking_cancelled` · Category: Utility · Language: English (`en`) · no buttons
+- Body:
+
+```
+This booking is CANCELLED:
+Date and time: {{1}}
+Worker: {{2}}
+Area and house: {{3}}
+Booking code: {{4}}
+Please do not go to this customer.
+```
+
+- Samples: `Fri 25/12/2026 4:00 pm`, `REGINE, SHARELIN`, `Al Shamkha, house 25`, `6T52`

@@ -44,12 +44,13 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 - `driver_update` (أداة الـ agent، تعريفها `driver-tool.json`، وقسم البرومبت `driver-prompt.md`): dropped_off / finished / extended. الرقم من سياق الواتساب لازم يكون DriverWhatsApp (أو TestDriverWhatsApp لحجوزات Status=Test بس).
 - `driver_followup` كل 5 دقايق من `functions/driver-followup.gs` (Apps Script، بدون رصيد AI): بعد النهاية بـ 15 دقيقة يسأل السواق، وبعدها بـ 15 ينبه DriverAlertWhatsApp، والعاملة ما تنحسب متوفرة باقي اليوم لين ينكتب FinishedAt.
 - كود الحجز = آخر 4 خانات من BotBookingID، مكتوب في الأزرار. نافذة 24 ساعة محفوظة في KV (`seen:<phone>`)، وبراها القوالب 4 و5 في templates.md.
+- الإلغاء (طلب المالك 25/12): إذا الحجز كان انرسل للسواق، ينرسل له إنه التغى (قالب 6)، وإذا فشل الإرسال ينبه المالك يتصل فيه. ما يحتاج الأعمدة الجديدة.
 - التمديد ما يغير TotalAmount. يغطي BotBookings بس، مب Schedule (حجوزات بوس).
 - الكود هني = الحي يوم 25/12 (phone id 727326063807304 + مراعاة الاستوديو + ساعات فاضية = 4) + هالإضافة. preamble.md وprompt.md **قديمين**: اسحب الحي قبل التعديل.
 - ترتيب النشر:
   1. أعمدة جديدة آخر BotBookings: DroppedOffAt, EndTime, FinishedAt, DriverAskedAt, DriverAlertedAt، وبعدها Regenerate للجدول في AppSheet.
   2. Settings: DriverAlertWhatsApp = 971521788025، وTestDriverWhatsApp = رقم التجربة.
-  3. القوالب 4 و5 لميتا، ثم نشر الـ function، ثم الأداة والبرومبت، ثم Apps Script.
+  3. القوالب 4 و5 و6 لميتا، ثم نشر الـ function، ثم الأداة والبرومبت، ثم Apps Script.
   4. تجربة كل الحالات من رقم التجربة، وبعدها رسالة لمحبوب.
 
 ## الملفات

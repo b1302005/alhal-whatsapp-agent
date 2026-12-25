@@ -13,6 +13,7 @@ const TEMPLATES = {
   driver: { name: "driver_booking", lang: "en" },
   driverButtons: { name: "driver_booking_buttons", lang: "en" },
   driverCheck: { name: "driver_finish_check", lang: "en" },
+  driverCancel: { name: "driver_booking_cancelled", lang: "en" },
   owner: { name: "owner_alert", lang: "en" },
 };
 const DRIVER_SENT = "أُرسل للسواق"; // Notes marker so the nightly run never sends a booking twice
@@ -560,7 +561,15 @@ async function updateBooking(input, body, env) {
   const cfg = settingsOf(tabs.Settings);
   const kind = (isTest(cfg, phone) ? "TEST " : "") + (status === "Cancelled" ? "Booking cancelled" : "Booking change request");
   const owner = await notifyOwner(env, cfg, kind, `${r.CustomerName || "-"} +${phone}`, `${r.BookingDate} ${r.BookingTime} - ${r.Area}`, details);
-  return { ok: true, status, owner_notified: owner };
+  // The driver hears about a cancellation only if he already received this booking.
+  let driver;
+  if (status === "Cancelled" && r.Notes.includes(DRIVER_SENT)) {
+    const to = normPhone(r.Status === "Test" ? cfg.TestDriverWhatsApp : cfg.DriverWhatsApp);
+    driver = await tellDriverCancelled(env, to, r);
+    // He could be on his way: if the message failed, the owner has to call him.
+    if (!driver.startsWith("sent")) await alertDriver(env, cfg, r, "Driver NOT told about cancellation", "The cancellation message to the driver failed. Please call him now.");
+  }
+  return { ok: true, status, owner_notified: owner, driver_notified: driver };
 }
 
 async function ownerAlert(input, body, env) {
@@ -661,6 +670,19 @@ function sendToDriver(env, to, r) {
   const text = `${driverText(p)}\nBooking code: ${refOf(r)}`;
   // Until driver_booking_buttons is approved, the old template still delivers the booking (no buttons).
   return sendButtons(env, to, r, ["dropped_off", "finished", "extended"], TEMPLATES.driverButtons, [...p, refOf(r)], text, () => sendWA(env, to, TEMPLATES.driver, p, text));
+}
+
+// Inside 24h plain text; outside it the approved template. If the template fails, plain text is still tried.
+async function tellDriverCancelled(env, to, r) {
+  if (!env.KAPSO_API_KEY || !to) return "not_configured";
+  const p = [fmtDateTime(span(r).start), r.AssignedWorker, [r.Area, r.HouseNumber && `house ${r.HouseNumber}`].filter(Boolean).join(", "), refOf(r)];
+  const text = `Booking CANCELLED\nDate and time: ${p[0]}\nWorker: ${p[1]}\nArea and house: ${p[2]}\nBooking code: ${p[3]}\nPlease do not go.`;
+  if (await inWindow(env, to)) {
+    try {
+      if ((await waPost(env, to, { type: "text", text: { body: text } })).ok) return "sent_text";
+    } catch {}
+  }
+  return sendWA(env, to, TEMPLATES.driverCancel, p, text);
 }
 
 const brief = (r) => ({ code: refOf(r), workers: unfinished(r), area: [r.Area, r.HouseNumber].filter(Boolean).join(", "), start: fmtDateTime(span(r).start), end: fmtDateTime(span(r).end) });
