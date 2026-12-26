@@ -1,17 +1,67 @@
 {
   "name": "driver_update",
-  "description": "Driver only. Records that a worker was dropped off, finished, or was extended. Works only when the message comes from the driver's number.",
+  "description": "Driver only. Records what the driver reports: dropped off, finished, extended; his answer to a booking request (accepted, not_available); his answer to a question (yes, no, eta); or who is in the car (car). Works only when the message comes from the driver's number; attendance also from the supervisor (Ashley). attendance: who is working, off, absent or half day today, or any later change.",
   "function_id": "d4cef160-7891-49c2-aebc-9272396f2f4d",
   "input_schema": {
     "type": "object",
     "properties": {
-      "action": { "type": "string", "enum": ["driver_update"] },
-      "event": { "type": "string", "enum": ["dropped_off", "finished", "extended"] },
-      "code": { "type": "string", "description": "4-character booking code from the button or message. Omit if absent." },
-      "worker": { "type": "string", "description": "Worker name, only if the driver wrote one." },
-      "hours": { "type": "number", "description": "Extra hours only, for extended." },
-      "time": { "type": "string", "description": "HH:MM 24h finish time, only if the driver stated one." }
+      "action": {
+        "type": "string",
+        "enum": [
+          "driver_update"
+        ]
+      },
+      "event": {
+        "type": "string",
+        "enum": [
+          "dropped_off",
+          "finished",
+          "extended",
+          "accepted",
+          "not_available",
+          "yes",
+          "no",
+          "eta",
+          "car",
+          "attendance"
+        ]
+      },
+      "code": {
+        "type": "string",
+        "description": "4-character code from the button or message. Omit if absent."
+      },
+      "worker": {
+        "type": "string",
+        "description": "Worker names he wrote, comma separated (e.g. REGINE, SHEENA). Omit if he wrote none."
+      },
+      "hours": {
+        "type": "number",
+        "description": "Extra hours only, for extended."
+      },
+      "time": {
+        "type": "string",
+        "description": "HH:MM 24h, only if he stated one: finish time, arrival time (eta), or until when she is available (yes)."
+      },
+      "minutes": {
+        "type": "number",
+        "description": "eta only: minutes until he arrives. 0 if he has arrived."
+      },
+      "none": {
+        "type": "boolean",
+        "description": "car only: true if he says nobody is free in the car. attendance: true if nobody is absent."
+      },
+      "absent": {
+        "type": "string",
+        "description": "attendance only: names absent or off today, comma separated. Never the reason."
+      },
+      "half_day": {
+        "type": "string",
+        "description": "attendance only: names working half day with the time they stop, e.g. REGINE 13:00, SHEENA 12:00."
+      }
     },
-    "required": ["action", "event"]
+    "required": [
+      "action",
+      "event"
+    ]
   }
 }

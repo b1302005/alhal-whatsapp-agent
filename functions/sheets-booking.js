@@ -1,10 +1,11 @@
 // Kapso function (Cloudflare Worker) behind the agent's tools: lookup_customer, check_availability, save_booking,
-// record_receipt, update_booking, notify_owner. driver_update (driver only).
+// record_receipt, update_booking, notify_owner, ask_driver. driver_update (driver only).
 // Plus driver_digest (nightly) and driver_followup (every 5 minutes), called by schedulers, never by the agent.
 // Sheet: the bot-only spreadsheet (NOT the main AppSheet one).
 // Reads Customers, Prices, Workers, Leave, Schedule, Availability, Settings.
 // Writes only BotBookings: appends rows and updates a few columns of the sender's own rows. Never deletes anything.
-// WhatsApp goes only to DriverWhatsApp, OwnerWhatsApp and DriverAlertWhatsApp (plus TestDriverWhatsApp for tests) from Settings. Never to workers.
+// The customer is messaged only with the outcome of a question he himself raised (driverUpdate: request or ask answered).
+// Other WhatsApp goes only to DriverWhatsApp, OwnerWhatsApp and DriverAlertWhatsApp (plus TestDriverWhatsApp for tests) from Settings. Never to workers.
 // Secrets: GOOGLE_SA_JSON (service account key), KAPSO_API_KEY (project API key, for driver/owner messages).
 
 const SHEET_ID = "1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc";
@@ -13,6 +14,9 @@ const TEMPLATES = {
   driver: { name: "driver_booking", lang: "en" },
   driverButtons: { name: "driver_booking_buttons", lang: "en" },
   driverCheck: { name: "driver_finish_check", lang: "en" },
+  driverRequest: { name: "driver_booking_request", lang: "en" },
+  driverAsk: { name: "driver_question", lang: "en" },
+  morning: { name: "morning_attendance", lang: "en" },
   driverCancel: { name: "driver_booking_cancelled", lang: "en" },
   owner: { name: "owner_alert", lang: "en" },
 };
@@ -20,14 +24,23 @@ const DRIVER_SENT = "أُرسل للسواق"; // Notes marker so the nightly ru
 const MIN_HOURS = 1;
 const MAX_HOURS = 12;
 const MAX_WORKERS = 10;
-const BUFFER_MIN = 60; // a worker stays busy one hour after each booking ends
+const BUFFER_MIN = 60; // a worker is free one hour after her booking ends (owner's rule for most areas)
+const BUFFER_MBZ = 30; // both bookings inside Mohamed Bin Zayed City
+const BUFFER_FAR = 90; // either booking in an area listed in Settings FarAreas
 const MIN = 60000;
 const DAY = 1440; // all times are Dubai wall-clock minutes since epoch
 const ASK_AFTER = 15; // minutes after the booking ends before the driver is asked
 const ALERT_AFTER = 15; // minutes after asking before the owner is alerted
+const REPLY_WAIT = 10; // minutes the driver has to answer a request or question before the owner is alerted
+const MORNING_WAIT = 30; // minutes the supervisor has to answer the morning attendance question
+const ASK_TTL = 180; // minutes a question to the driver stays open
+const CAR_FRESH = 60; // minutes the "who is in the car" answer is trusted
+const SOON = 120; // bookings starting within this many minutes go first to the workers already in the car
+const ASKS_PER_DAY = 6; // questions one customer can cause in a day
+const QUIET = [22 * 60, 7 * 60]; // no questions to the driver between 22:00 and 07:00
 const WINDOW_MIN = 23 * 60 + 30; // WhatsApp free-form window is 24h; keep a margin
 const DRIVER_COLS = ["DroppedOffAt", "EndTime", "FinishedAt", "DriverAskedAt", "DriverAlertedAt"];
-const UPDATABLE = new Set(["Status", "Notes", "PaymentStatus", "PaymentMethod", "ReceiptLink", "PaymentDate", ...DRIVER_COLS]);
+const UPDATABLE = new Set(["Status", "Notes", "PaymentStatus", "PaymentMethod", "ReceiptLink", "PaymentDate", "AssignedWorker", ...DRIVER_COLS]);
 const BOOKING_TABS = ["Customers", "Prices", "Settings", "Workers", "Availability", "Leave", "Schedule", "BotBookings"];
 
 let cachedToken = null; // { token, exp }
@@ -47,6 +60,7 @@ async function handler(request, env) {
       record_receipt: () => recordReceipt(input, body, env),
       update_booking: () => updateBooking(input, body, env),
       notify_owner: () => ownerAlert(input, body, env),
+      ask_driver: () => askDriver(input, body, env),
       driver_update: () => driverUpdate(input, body, env),
       driver_digest: () => driverDigest(body, env),
       driver_followup: () => driverFollowup(body, env),
@@ -208,7 +222,7 @@ async function lookupCustomer(body, env) {
   const customer = c
     ? { found: true, customer_name: c.FullName, address: c.Address, house_number: c.HouseNumber, location_link: c.LocationLink, bot_note: c.BotNote || "" }
     : { found: false };
-  const testDriver = phone && phone === normPhone(cfg.TestDriverWhatsApp) ? { test_driver: true } : {};
+  const testDriver = phone && phone === normPhone(cfg.TestDriverWhatsApp) ? { test_driver: true } : phone && phone === normPhone(cfg.SupervisorWhatsApp) ? { supervisor: true } : {};
   return { ok: true, ...testDriver, ...customer, prices: prices.rules, payment_accounts: paymentAccounts(cfg) };
 }
 
@@ -285,8 +299,28 @@ function computeTotal(b, prices) {
 
 const tokens = (s) => String(s || "").split(/[,/&+]/).map((t) => t.trim()).filter(Boolean);
 const cancelled = (s) => /cancel/i.test(s);
+const testRow = (r) => /^test/i.test(r.Status);
+const pendingRow = (r) => /pending/i.test(r.Status); // waiting for the driver's OK; still holds the worker
+// Settings DriverConfirm: off (default) | today | all. The booking is confirmed only after the driver accepts it.
+// With "today", bookings that start at DriverConfirmFrom (17:00) or later are asked on any date.
+const needsDriverOk = (cfg, start, now) => /^all$/i.test(cfg.DriverConfirm || "") ||
+  (/^today$/i.test(cfg.DriverConfirm || "") && (dayOf(start) === dayOf(now) || start % DAY >= (parseTime(cfg.DriverConfirmFrom) || 17 * 60)));
+const quiet = (now) => now % DAY >= QUIET[0] || now % DAY < QUIET[1];
 // Settings TestWhatsApp: numbers whose bookings are tests (Status Test: no driver message, no worker held).
 const isTest = (cfg, phone) => !!phone && String(cfg.TestWhatsApp || "").split(/[\s,;]+/).map(normPhone).includes(phone);
+
+const inMBZ = (area) => /بن زايد|\bmbz\b|moham+ed bin zayed/i.test(area || "");
+// Minutes between two bookings of the same worker, by where they are.
+function gapMin(a, b, far = []) {
+  if ([a, b].some((x) => far.some((f) => norm(x).includes(norm(f))))) return BUFFER_FAR;
+  return inMBZ(a) && inMBZ(b) ? BUFFER_MBZ : BUFFER_MIN;
+}
+// Does a booking from s to e in this area clash with blocker b? Bookings carry their area; leave and days off do not.
+function clashes(b, s, e, area, far) {
+  const before = b.booking ? gapMin(b.area, area, far) : BUFFER_MIN;
+  const after = b.booking ? before : 0;
+  return s < b.e + after && e + before > b.s;
+}
 
 function workerIndex(tabs) {
   const workers = records(tabs.Workers).filter((w) => w.WorkerID && w.ShortName);
@@ -317,12 +351,12 @@ function finishedAt(r, worker) {
 }
 const unfinished = (r) => tokens(r.AssignedWorker).filter((t) => finishedAt(r, t) == null);
 
-// WorkerID -> [{ s, e }]: times a new booking (including its buffer) may not overlap.
+// WorkerID -> [{ s, e, booking, area }]: times she is taken; clashes() adds the travel gap.
 function blockers(tabs, idx) {
   const out = new Map(idx.workers.map((w) => [w.WorkerID, []]));
-  const add = (key, s, e) => {
+  const add = (key, s, e, more) => {
     const w = idx.find(key);
-    if (w) out.get(w.WorkerID).push({ s, e });
+    if (w) out.get(w.WorkerID).push({ s, e, ...more });
   };
   for (const a of records(tabs.Availability)) {
     if (String(a.Available).toUpperCase() !== "FALSE") continue;
@@ -335,21 +369,21 @@ function blockers(tabs, idx) {
     const e = parseDate(l.EndDate || l.StartDate) + DAY;
     if (!isNaN(s) && !isNaN(e)) add(l.WorkerID, s, e);
   }
-  const booked = (date, time, hours, who) => {
+  const booked = (date, time, hours, who, area) => {
     const s = parseDate(date) + parseTime(time);
     const h = Number(hours) || 4; // blank hours in the sheet: assume the usual 4
-    if (!isNaN(s) && h > 0) for (const t of tokens(who)) add(t, s, s + h * 60 + BUFFER_MIN);
+    if (!isNaN(s) && h > 0) for (const t of tokens(who)) add(t, s, s + h * 60, { booking: true, area });
   };
-  for (const r of records(tabs.Schedule)) if (!cancelled(r.BookingStatus)) booked(r.BookingDate, r.BookingTime, r.Hours, r.WorkerIDs);
+  for (const r of records(tabs.Schedule)) if (!cancelled(r.BookingStatus)) booked(r.BookingDate, r.BookingTime, r.Hours, r.WorkerIDs, r.Area);
   for (const r of records(tabs.BotBookings)) {
-    if (cancelled(r.Status) || r.Status === "Test") continue;
+    if (cancelled(r.Status) || testRow(r)) continue;
     const { start, end } = span(r);
     if (isNaN(start) || isNaN(end)) continue;
     for (const t of tokens(r.AssignedWorker)) {
       const done = finishedAt(r, t);
       // Driver never confirmed: she is not available again that day until FinishedAt is filled.
-      const unknown = r.DriverAlertedAt ? dayOf(end) + DAY : 0;
-      add(t, start, done != null ? done + BUFFER_MIN : Math.max(end + BUFFER_MIN, unknown));
+      const unknown = r.DriverAlertedAt && !pendingRow(r) ? dayOf(end) + DAY : 0;
+      add(t, start, done != null ? done : Math.max(end, unknown), { booking: true, area: r.Area });
     }
   }
   return out;
@@ -368,10 +402,17 @@ function nextSlot(from, fits, cfg) {
 
 // Picks free workers for the slot: the requested worker first, then the customer's usual worker, then the Workers tab order.
 // shortcut: two simultaneous bookings can pick the same worker; fine at this volume, add a lock if bookings get busy.
-function plan(tabs, cfg, { start, hours, workers, preferred, usual }) {
+function plan(tabs, cfg, { start, hours, workers, preferred, usual, area, car = [], att }) {
   const idx = workerIndex(tabs);
   const busy = blockers(tabs, idx);
-  const fits = (w, s) => busy.get(w.WorkerID).every((b) => s + hours * 60 + BUFFER_MIN <= b.s || s >= b.e);
+  // Today's attendance as the supervisor last gave it.
+  if (att) {
+    const block = (n, s) => idx.find(n) && busy.get(idx.find(n).WorkerID).push({ s, e: att.day + DAY });
+    for (const n of att.off) block(n, att.day);
+    for (const [n, t] of Object.entries(att.until)) block(n, att.day + t + BUFFER_MIN); // half day: the job must end by then
+  }
+  const far = tokens(cfg.FarAreas);
+  const fits = (w, s) => !busy.get(w.WorkerID).some((b) => clashes(b, s, s + hours * 60, area, far));
   const freeAt = (s) => idx.workers.filter((w) => fits(w, s));
   const requested = preferred ? idx.find(preferred) : null;
   if (preferred && !requested) return { ok: false, error: "worker_not_found", requested: String(preferred) };
@@ -389,7 +430,8 @@ function plan(tabs, cfg, { start, hours, workers, preferred, usual }) {
   if (free.length < workers) {
     return { ok: false, error: "no_worker_available", next_available: when(nextSlot(start + 1, (s) => freeAt(s).length >= workers, cfg)) };
   }
-  const first = [requested, idx.find(usual)].filter((w) => w && free.includes(w));
+  const near = start - nowMin() <= SOON ? car.map((n) => idx.find(n)) : [];
+  const first = [requested, ...near, idx.find(usual)].filter((w) => w && free.includes(w));
   return { ok: true, assigned: [...new Set([...first, ...free])].slice(0, workers).map((w) => w.ShortName) };
 }
 
@@ -424,7 +466,7 @@ async function checkAvailability(input, body, env) {
   const timeErr = timingError(slot, loadPrices(tabs.Prices), nowMin());
   if (timeErr) return { ok: false, error: timeErr };
   const c = findCustomer(tabs.Customers, senderPhone(body));
-  const p = plan(tabs, settingsOf(tabs.Settings), { ...slot, preferred: input.preferred_worker, usual: c && c.PreferredWorker });
+  const p = plan(tabs, settingsOf(tabs.Settings), { ...slot, area: input.area, preferred: input.preferred_worker, usual: c && c.PreferredWorker, car: await carNow(env), att: await attendance(env) });
   return p.ok ? { ok: true, available: true } : p;
 }
 
@@ -445,7 +487,7 @@ async function saveBooking(input, body, env) {
   const sameDayLate = slot.day === dayOf(now) && now % DAY >= prices.sameDayFrom;
   const price = checkPrice(input, prices, { sameDayLate, botNote: customer && customer.BotNote });
   if (price.error) return { ok: false, error: "invalid_input", details: [price.error] };
-  const p = plan(tabs, cfg, { ...slot, preferred: input.preferred_worker, usual: customer && customer.PreferredWorker });
+  const p = plan(tabs, cfg, { ...slot, area: input.area, preferred: input.preferred_worker, usual: customer && customer.PreferredWorker, car: await carNow(env), att: await attendance(env) });
   if (!p.ok) return p;
 
   const header = tabs.BotBookings[0] || [];
@@ -456,8 +498,11 @@ async function saveBooking(input, body, env) {
   const delivery = needsDelivery(b, prices) ? prices.deliveryFee : 0;
   const total = computeTotal(b, prices);
   const test = isTest(cfg, phone);
+  const waitDriver = needsDriverOk(cfg, slot.start, now) && !(test && !cfg.TestDriverWhatsApp);
+  const lang = input.language === "en" ? "en" : "ar";
   const notes = [
     test ? "تجربة" : "",
+    waitDriver && input.preferred_worker ? `الزبون طلب ${p.assigned[0]}` : "",
     delivery ? `توصيل ${delivery}` : "",
     price.rate < price.base ? (price.special ? "سعر خاص" : "خصم") : "",
     input.address ? `العنوان: ${input.address}` : "",
@@ -479,7 +524,7 @@ async function saveBooking(input, body, env) {
     Tools: b.withTools ? "Yes" : "No",
     HourlyPrice: price.rate,
     TotalAmount: total,
-    Status: test ? "Test" : "Confirmed",
+    Status: `${test ? "Test" : ""}${waitDriver ? `${test ? " " : ""}Pending` : test ? "" : "Confirmed"}`,
     Notes: clean(notes, 300),
     AssignedWorker: p.assigned.join(", "),
     WorkersCount: slot.workers,
@@ -491,6 +536,14 @@ async function saveBooking(input, body, env) {
     method: "POST",
     body: JSON.stringify({ values: [header.map((h) => (h in values ? values[h] : ""))] }),
   });
+
+  if (waitDriver) {
+    await kvPut(env, `lang:${values.BotBookingID}`, lang, 14 * 86400);
+    const driver = await requestDriver(env, normPhone(test ? cfg.TestDriverWhatsApp : cfg.DriverWhatsApp), values);
+    // Nobody would ever answer: tell the owner now instead of leaving the customer waiting.
+    if (!driver.startsWith("sent")) await alertDriver(env, cfg, values, "Driver NOT asked", "A booking is waiting for the driver's OK but the message to him failed. Please call him.");
+    return { ok: true, status: "Pending", total_aed: total, driver, night: quiet(now) };
+  }
 
   // Owner gets the driver message on every new booking, ready to forward. Test numbers: only the owner gets it, never the driver.
   const owner = await ownerCopy(env, cfg, values);
@@ -563,8 +616,8 @@ async function updateBooking(input, body, env) {
   const owner = await notifyOwner(env, cfg, kind, `${r.CustomerName || "-"} +${phone}`, `${r.BookingDate} ${r.BookingTime} - ${r.Area}`, details);
   // The driver hears about a cancellation only if he already received this booking.
   let driver;
-  if (status === "Cancelled" && r.Notes.includes(DRIVER_SENT)) {
-    const to = normPhone(r.Status === "Test" ? cfg.TestDriverWhatsApp : cfg.DriverWhatsApp);
+  if (status === "Cancelled" && (r.Notes.includes(DRIVER_SENT) || pendingRow(r))) {
+    const to = normPhone(testRow(r) ? cfg.TestDriverWhatsApp : cfg.DriverWhatsApp);
     driver = await tellDriverCancelled(env, to, r);
     // He could be on his way: if the message failed, the owner has to call him.
     if (!driver.startsWith("sent")) await alertDriver(env, cfg, r, "Driver NOT told about cancellation", "The cancellation message to the driver failed. Please call him now.");
@@ -628,7 +681,14 @@ const ownerCopy = (env, cfg, v) => sendWA(env, normPhone(cfg.OwnerWhatsApp), TEM
 // ---------- Driver: buttons, updates, follow-up ----------
 
 const refOf = (r) => String(r.BotBookingID).slice(-4).toUpperCase(); // short code shown on the buttons and typed by the driver
-const EVENTS = { dropped_off: "Dropped off", finished: "Finished", extended: "Extended" };
+const EVENTS = { dropped_off: "Dropped off", finished: "Finished", extended: "Extended", accepted: "Accept", not_available: "Not available", yes: "Yes", no: "No" };
+
+async function kvPut(env, key, value, ttl) {
+  try { await env.KV.put(key, value, { expirationTtl: ttl }); } catch {}
+}
+async function kvGet(env, key) {
+  try { return await env.KV.get(key); } catch { return null; }
+}
 
 // When the driver last wrote to the bot. No record means "outside the window", so the template is used.
 async function markSeen(env, phone) {
@@ -672,6 +732,13 @@ function sendToDriver(env, to, r) {
   return sendButtons(env, to, r, ["dropped_off", "finished", "extended"], TEMPLATES.driverButtons, [...p, refOf(r)], text, () => sendWA(env, to, TEMPLATES.driver, p, text));
 }
 
+// The booking is not confirmed yet: the driver accepts it, or says nobody is free.
+function requestDriver(env, to, r) {
+  const p = driverParams(r);
+  const text = `Booking REQUEST, not confirmed yet\n${driverText(p).split("\n").slice(1).join("\n")}\nWorkers needed: ${r.WorkersCount}\nBooking code: ${refOf(r)}\nAre they available? You can also write other names.`;
+  return sendButtons(env, to, r, ["accepted", "not_available"], TEMPLATES.driverRequest, [p[0], p[1], p[2], String(r.WorkersCount), refOf(r)], text);
+}
+
 // Inside 24h plain text; outside it the approved template. If the template fails, plain text is still tried.
 async function tellDriverCancelled(env, to, r) {
   if (!env.KAPSO_API_KEY || !to) return "not_configured";
@@ -688,7 +755,304 @@ async function tellDriverCancelled(env, to, r) {
 const brief = (r) => ({ code: refOf(r), workers: unfinished(r), area: [r.Area, r.HouseNumber].filter(Boolean).join(", "), start: fmtDateTime(span(r).start), end: fmtDateTime(span(r).end) });
 const driverRows = (rows, test) => records(rows).filter((r) => (test ? r.Status === "Test" : r.Status === "Confirmed" || r.Status === "Changed") && r.Notes.includes(DRIVER_SENT) && !isNaN(span(r).start));
 const alertDriver = (env, cfg, r, kind, details) =>
-  notifyOwner(env, { OwnerWhatsApp: cfg.DriverAlertWhatsApp || cfg.OwnerWhatsApp }, (r.Status === "Test" ? "TEST " : "") + kind, `${r.CustomerName || "-"} +${normPhone(r.CustomerPhone)}`, `${refOf(r)} - ${r.BookingDate} ${r.BookingTime} - ${r.Area}`, details);
+  notifyOwner(env, { OwnerWhatsApp: cfg.DriverAlertWhatsApp || cfg.OwnerWhatsApp }, (testRow(r) ? "TEST " : "") + kind, `${r.CustomerName || "-"} +${normPhone(r.CustomerPhone)}`, `${refOf(r)} - ${r.BookingDate} ${r.BookingTime} - ${r.Area}`, details);
+
+// ---------- Questions to the driver, and answers to the customer ----------
+
+const SAY = {
+  confirmed: {
+    ar: (b) => `تم تأكيد الحجز.\nالدفع بعد الشغل كاش أو تحويل:\nبنك المارية: ${b.BankMaryahIBAN || "-"}\nADIB: ${b.BankADIBAccount || "-"}\nوإذا حولت ارسل صورة الإيصال هني.`,
+    en: (b) => `Your booking is confirmed.\nPayment after the job, cash or transfer:\nAl Maryah Bank: ${b.BankMaryahIBAN || "-"}\nADIB: ${b.BankADIBAccount || "-"}\nIf you transfer, please send the receipt photo here.`,
+  },
+  none: { ar: () => "السموحة، ما في عاملة متوفرة هالوقت. أي وقت ثاني يناسبك؟", en: () => "Sorry, no worker is available at that time. Which other time suits you?" },
+  today: { ar: (t) => `تقريباً بعد الساعة ${t} بيكون متوفر اليوم. يناسبك؟`, en: (t) => `A worker should be free today at about ${t}. Does that suit you?` },
+  tomorrow: { ar: () => "السموحة، الزباين زادوا وقت اليوم وما في عاملة خلصت. نقدر نأجل الموعد لباجر، أي ساعة تناسبك؟", en: () => "Sorry, today's customers extended their time and no worker is free yet. Can we move it to tomorrow? What time suits you?" },
+  car: { ar: (n) => `المتوفرات الحين: ${n}. منو تبا منهن؟`, en: (n) => `Available now: ${n}. Who would you like?` },
+  other: { ar: () => "السموحة، العاملة اللي طلبتها مب متوفرة هالوقت. تبا وحدة ثانية؟", en: () => "Sorry, the worker you asked for is not available at that time. Would you like another one?" },
+  arrived: { ar: () => "السايق وصل عندكم.", en: () => "The driver has arrived." },
+  minutes: { ar: (m) => `السايق يوصلكم خلال ${m} دقيقة تقريبا.`, en: (m) => `The driver will reach you in about ${m} minutes.` },
+  at: { ar: (t) => `السايق يوصلكم الساعة ${t} تقريبا.`, en: (t) => `The driver will reach you at about ${t}.` },
+  yes: { ar: (n) => `نعم، ${n} متوفرة. أأكد لك الحجز؟`, en: (n) => `Yes, ${n} is available. Shall I confirm the booking?` },
+  until: { ar: (n, t) => `${n} متوفرة لين الساعة ${t} بس. يناسبك؟`, en: (n, t) => `${n} is available only until ${t}. Is that fine?` },
+  no: { ar: (n) => `السموحة، ${n} مب متوفرة. تبا وحدة ثانية؟`, en: (n) => `Sorry, ${n} is not available. Would you like another worker?` },
+};
+const arTime = (min) => fmtTime(min).replace(" am", " الصبح").replace(" pm", min % DAY < 15 * 60 ? " الظهر" : " المسا");
+async function tellCustomer(env, to, text) {
+  if (!env.KAPSO_API_KEY || !to) return "not_configured";
+  try {
+    return (await waPost(env, to, { type: "text", text: { body: text } })).ok ? "sent" : "failed";
+  } catch {
+    return "failed";
+  }
+}
+
+// Open questions live in one KV list: [{ code, phone, kind, worker, label, lang, about, at, test, alerted }].
+// shortcut: two questions in the same second can overwrite each other; the customer can simply ask again.
+async function loadAsks(env) {
+  try {
+    return JSON.parse((await env.KV.get("asks")) || "[]").filter((q) => nowMin() - q.at < DAY);
+  } catch {
+    return [];
+  }
+}
+const saveAsks = (env, asks) => env.KV.put("asks", JSON.stringify(asks), { expirationTtl: 2 * 86400 });
+const openAsk = (q) => !q.answered && nowMin() - q.at < ASK_TTL;
+
+// Workers in the car who are free now, from the driver's last answer.
+async function carNow(env) {
+  try {
+    const c = JSON.parse((await env.KV.get("car")) || "null");
+    return c && nowMin() - c.at < CAR_FRESH ? c.names : [];
+  } catch {
+    return [];
+  }
+}
+
+// Attendance of today: { day, off: [names], until: { NAME: minutes }, askedAt, answered, alerted }. Yesterday's never counts.
+const attKey = (test) => (test ? "attendance_test" : "attendance");
+async function attendance(env, test = false) {
+  const fresh = { day: dayOf(nowMin()), off: [], until: {} };
+  try {
+    const a = JSON.parse((await env.KV.get(attKey(test))) || "null");
+    return a && a.day === fresh.day ? a : fresh;
+  } catch {
+    return fresh;
+  }
+}
+const saveAttendance = (env, a, test) => env.KV.put(attKey(test), JSON.stringify(a), { expirationTtl: 2 * 86400 });
+
+// The supervisor (Ashley) says who works today, who is off or absent and who works half a day.
+// Later messages at any time of the day update earlier ones.
+async function recordAttendance(input, env, tabs, cfg, test) {
+  const idx = workerIndex(tabs);
+  const bad = [];
+  const names = (text) => tokens(text).flatMap((n) => {
+    const w = idx.find(n);
+    if (!w) bad.push(n);
+    return w ? [w.ShortName] : [];
+  });
+  const working = names(input.worker);
+  const absent = names(input.absent);
+  const half = tokens(String(input.half_day || "").replace(/;/g, ",")).map((x) => {
+    const m = x.match(/^(.+?)\s+(\d{1,2}:\d{2})$/);
+    return { n: m ? names(m[1])[0] : null, t: m ? parseTime(m[2]) : NaN, x };
+  });
+  if (bad.length) return { ok: false, error: "worker_not_found", names: bad };
+  if (half.some((h) => !h.n || isNaN(h.t))) return { ok: false, error: "invalid_input", details: ["half_day must be NAME HH:MM, comma separated"] };
+  if (!working.length && !absent.length && !half.length && input.none !== true) return { ok: false, error: "names_required" };
+  const a = await attendance(env, test);
+  const here = [...working, ...half.map((h) => h.n)];
+  a.off = [...new Set([...a.off.filter((n) => !here.includes(n)), ...absent])];
+  for (const n of [...working, ...absent]) delete a.until[n];
+  for (const h of half) a.until[h.n] = h.t;
+  a.answered = true;
+  await saveAttendance(env, a, test);
+
+  // Bookings of today that lost their worker: the owner decides who goes instead.
+  const now = nowMin();
+  const day = [
+    ...records(tabs.BotBookings).filter((x) => !cancelled(x.Status) && testRow(x) === test).map((x) => ({ who: x.AssignedWorker, ...span(x), area: x.Area })),
+    ...(test ? [] : records(tabs.Schedule).filter((x) => !cancelled(x.BookingStatus)).map((x) => {
+      const start = parseDate(x.BookingDate) + parseTime(x.BookingTime);
+      return { who: x.WorkerIDs, start, end: start + (Number(x.Hours) || 4) * 60, area: x.Area };
+    })),
+  ].filter((b) => dayOf(b.start) === a.day && b.end > now);
+  const affected = [...new Set(day.flatMap((b) => tokens(b.who).flatMap((t) => {
+    const n = (idx.find(t) || {}).ShortName;
+    return n && (a.off.includes(n) || b.end > a.day + (a.until[n] ?? DAY)) ? [`${n}: ${fmtTime(b.start)} ${b.area || ""}`.trim()] : [];
+  })))];
+  if (affected.length) {
+    await notifyOwner(env, { OwnerWhatsApp: cfg.DriverAlertWhatsApp || cfg.OwnerWhatsApp }, `${test ? "TEST " : ""}Worker absent, booking needs another`, "Supervisor", fmtDateTime(now), affected.join("; "));
+  }
+  const said = [...a.off, ...Object.keys(a.until), ...working];
+  return { ok: true, event: "attendance", absent: a.off, half_day: Object.fromEntries(Object.entries(a.until).map(([n, t]) => [n, fmtTime(t)])), not_mentioned: working.length ? idx.workers.map((w) => w.ShortName).filter((n) => !said.includes(n)) : [], bookings_affected: affected.length };
+}
+
+// Settings MorningAsk: "08:00" asks SupervisorWhatsApp once a day; "08:00 test" asks the test driver number; blank is off.
+async function morningAsk(env, cfg) {
+  const test = /test/i.test(cfg.MorningAsk || "");
+  const at = parseTime(String(cfg.MorningAsk || "").replace(/test/i, "").trim());
+  const now = nowMin();
+  if (isNaN(at) || now % DAY < at || now % DAY >= at + 180) return undefined; // more than 3 hours late: no point
+  const a = await attendance(env, test);
+  if (a.answered || a.alerted) return undefined;
+  const alert = (what) => notifyOwner(env, { OwnerWhatsApp: cfg.DriverAlertWhatsApp || cfg.OwnerWhatsApp }, `${test ? "TEST " : ""}Attendance not received`, "Supervisor", fmtDateTime(now), what);
+  let res;
+  if (!a.askedAt) {
+    const to = normPhone(test ? cfg.TestDriverWhatsApp : cfg.SupervisorWhatsApp);
+    const text = "Good morning. Who is working today, who is off, who is absent, and who is working only half day? Please write the names. If anything changes later, write it here.";
+    res = (await inWindow(env, to)) && (await tellCustomer(env, to, text)) === "sent" ? "sent_text" : await sendWA(env, to, TEMPLATES.morning, [fmtDateTime(now).split(" ").slice(0, 2).join(" ")], text);
+    a.askedAt = now;
+    if (!res.startsWith("sent")) {
+      await alert("The morning question to the supervisor failed. Please call her.");
+      a.alerted = true;
+    }
+  } else if (now >= a.askedAt + MORNING_WAIT) {
+    res = await alert("The supervisor did not answer who is working today.");
+    if (res.startsWith("sent")) a.alerted = true;
+  } else return undefined;
+  await saveAttendance(env, a, test);
+  return res;
+}
+
+// A customer wants to know when the driver arrives (kind eta), whether a named worker is free (kind worker), or who is free now (kind car).
+async function askDriver(input, body, env) {
+  const phone = senderPhone(body);
+  if (!phone) return { ok: false, error: "not_allowed" };
+  if (!["eta", "worker", "car", "today"].includes(input.kind)) return { ok: false, error: "invalid_input", details: ["kind must be eta, worker, car or today"] };
+  const now = nowMin();
+  if (quiet(now)) return { ok: false, error: "driver_off_hours" };
+  const token = await googleToken(env.GOOGLE_SA_JSON);
+  const tabs = await readTabs(token, ["BotBookings", "Settings", "Workers", "Customers"]);
+  const cfg = settingsOf(tabs.Settings);
+  const test = isTest(cfg, phone);
+  const to = normPhone(test ? cfg.TestDriverWhatsApp : cfg.DriverWhatsApp);
+  if (input.kind === "car") {
+    const names = await carNow(env); // he said it within the hour: no need to ask him again
+    if (names.length && !test) return { ok: true, available_now: names };
+  }
+  const asks = await loadAsks(env);
+  const own = asks.filter((q) => q.phone === phone);
+
+  let worker = "";
+  let about;
+  let question;
+  if (input.kind === "worker") {
+    const w = workerIndex(tabs).find(input.worker);
+    if (!w) return { ok: false, error: "worker_not_found" };
+    const start = parseDate(input.date) + parseTime(input.time);
+    if (isNaN(start)) return { ok: false, error: "invalid_input", details: ["date YYYY-MM-DD and time HH:MM are required"] };
+    if (start < now - 15) return { ok: false, error: "time_in_past" };
+    worker = w.ShortName;
+    about = `${worker}, ${fmtDateTime(start)}`;
+    question = `Is ${worker} available on ${fmtDateTime(start)}? A customer is asking for her.`;
+  } else if (input.kind === "today") {
+    about = "any worker free later today";
+    question = "Did customers extend today? Will any lady finish and be free today, and at what time? If nobody, we will move the customer to tomorrow.";
+  } else if (input.kind === "car") {
+    about = "workers in the car now";
+    question = "Which ladies are with you in the car now and free? Please write the names.";
+  } else {
+    // The booking of today, else the saved address: bookings Badr took by hand are not in BotBookings.
+    const b = mine(tabs.BotBookings, phone).filter((r) => parseDate(r.BookingDate) === dayOf(now)).at(-1);
+    const c = findCustomer(tabs.Customers, phone);
+    about = b ? [b.Area, b.HouseNumber && `house ${b.HouseNumber}`, b.BookingTime].filter(Boolean).join(", ") : c && c.Address;
+    if (!about) return { ok: false, error: "no_booking" };
+    question = `Where are you now? In how many minutes will you reach ${clean(about, 200)}? The customer is asking.`;
+  }
+  if (own.some((q) => openAsk(q) && q.kind === input.kind && q.worker === worker)) return { ok: true, already_asked: true };
+  if (own.length >= ASKS_PER_DAY) return { ok: false, error: "too_many_questions" };
+
+  let code;
+  do code = Math.random().toString(36).slice(2, 6).toUpperCase(); while (code.length < 4 || asks.some((q) => q.code === code));
+  const text = `${question}\nCode: ${code}`;
+  const row = { BotBookingID: code };
+  const params = [question, code];
+  const sent = ["worker", "today"].includes(input.kind)
+    ? await sendButtons(env, to, row, ["yes", "no"], TEMPLATES.driverAsk, params, text)
+    : (await inWindow(env, to)) && (await tellCustomer(env, to, text)) === "sent" ? "sent_text" : await sendWA(env, to, TEMPLATES.driverAsk, params, text);
+  if (!sent.startsWith("sent")) return { ok: false, error: "driver_not_reached" };
+  asks.push({ code, phone, kind: input.kind, worker, label: clean(input.worker_label, 40) || worker, lang: input.language === "en" ? "en" : "ar", about, at: now, test });
+  await saveAsks(env, asks);
+  return { ok: true, asked: true };
+}
+
+// The driver answered a question: pass it on to the customer who asked.
+async function answerAsk(input, env, cfg, test, idx) {
+  const asks = await loadAsks(env);
+  const code = String(input.code || "").trim().toUpperCase().slice(-4);
+  const yesNo = input.event === "yes" || input.event === "no";
+  const open = asks.filter((q) => openAsk(q) && !!q.test === test && (yesNo ? ["worker", "today"].includes(q.kind) : q.kind === input.event));
+  let names = [];
+  if (input.event === "car") {
+    const ws = tokens(input.worker).map((n) => ({ n, w: idx.find(n) }));
+    const bad = ws.filter((x) => !x.w).map((x) => x.n);
+    if (bad.length) return { ok: false, error: "worker_not_found", names: bad };
+    names = [...new Set(ws.map((x) => x.w.ShortName))];
+    if (!names.length && input.none !== true) return { ok: false, error: "names_required" };
+    if (!test) await kvPut(env, "car", JSON.stringify({ names, at: nowMin() }), 7200);
+    if (!open.length) return { ok: true, event: "car", names }; // he told us without being asked
+    // Everyone waiting gets the same answer.
+    let told = 0;
+    for (const q of open) {
+      const list = q.lang === "ar" ? names.join("، ") : names.join(", ");
+      if ((await tellCustomer(env, q.phone, names.length ? SAY.car[q.lang](list) : SAY.none[q.lang]())) === "sent") told++;
+      q.answered = true;
+    }
+    await saveAsks(env, asks);
+    if (told < open.length) await notifyOwner(env, { OwnerWhatsApp: cfg.DriverAlertWhatsApp || cfg.OwnerWhatsApp }, `${test ? "TEST " : ""}Customer NOT told`, open.map((q) => `+${q.phone}`).join(", "), "workers in the car", "The driver answered but a message to a customer failed.");
+    return { ok: true, event: "car", names, customer_told: told === open.length };
+  }
+  const hits = code ? open.filter((q) => q.code === code) : open;
+  const list = (xs) => xs.map((q) => ({ code: q.code, kind: q.kind, about: q.about }));
+  if (!hits.length) return { ok: false, error: "no_open_question", open_questions: list(open) };
+  if (hits.length > 1) return { ok: false, error: "multiple_questions", open_questions: list(hits) };
+  const q = hits[0];
+  const time = input.time ? parseTime(input.time) : NaN;
+  if (input.time && isNaN(time)) return { ok: false, error: "invalid_input", details: ["time must be HH:MM (24h)"] };
+  const t = q.lang === "ar" ? arTime(time) : fmtTime(time);
+  let text;
+  if (q.kind === "today") {
+    if (input.event === "yes" && isNaN(time)) return { ok: false, error: "time_required", question: { code: q.code, about: q.about } };
+    text = input.event === "no" ? SAY.tomorrow[q.lang]() : SAY.today[q.lang](t);
+  } else if (input.event === "no") text = SAY.no[q.lang](q.label);
+  else if (input.event === "yes") text = isNaN(time) ? SAY.yes[q.lang](q.label) : SAY.until[q.lang](q.label, t);
+  else {
+    const m = Number(input.minutes);
+    const given = input.minutes !== undefined && input.minutes !== null && input.minutes !== "";
+    if (given && !(m >= 0 && m <= 240)) return { ok: false, error: "invalid_input", details: ["minutes must be 0-240"] };
+    if (!given && isNaN(time)) return { ok: false, error: "eta_required", question: { code: q.code, about: q.about } };
+    text = !given ? SAY.at[q.lang](t) : m === 0 ? SAY.arrived[q.lang]() : SAY.minutes[q.lang](Math.round(m));
+  }
+  const customer = await tellCustomer(env, q.phone, text);
+  if (customer !== "sent") {
+    await notifyOwner(env, { OwnerWhatsApp: cfg.DriverAlertWhatsApp || cfg.OwnerWhatsApp }, `${q.test ? "TEST " : ""}Customer NOT told`, `+${q.phone}`, q.about, `The driver answered but the message to the customer failed: ${text}`);
+  }
+  q.answered = true;
+  await saveAsks(env, asks);
+  return { ok: true, event: input.event, about: q.about, customer_told: customer === "sent" };
+}
+
+// The driver accepted a booking request (perhaps with other names) or said nobody is free.
+async function answerRequest(input, env, token, tabs, cfg, test) {
+  const idx = workerIndex(tabs);
+  const now = nowMin();
+  const open = records(tabs.BotBookings).filter((r) => pendingRow(r) && testRow(r) === test && span(r).start >= now - 60);
+  const code = String(input.code || "").trim().toUpperCase().slice(-4);
+  const rows = code ? open.filter((r) => refOf(r) === code) : open;
+  if (!rows.length) return { ok: false, error: "no_open_request", open_requests: open.map(brief) };
+  if (rows.length > 1) return { ok: false, error: "multiple_requests", open_requests: rows.map(brief) };
+  const r = rows[0];
+  const header = tabs.BotBookings[0];
+  const lang = (await kvGet(env, `lang:${r.BotBookingID}`)) === "en" ? "en" : "ar";
+  const asked = (r.Notes.match(/الزبون طلب ([^|]+)/) || [])[1];
+  let names = tokens(r.AssignedWorker);
+  if (input.event === "accepted" && input.worker) {
+    const ws = tokens(input.worker).map((n) => ({ n, w: idx.find(n) }));
+    const bad = ws.filter((x) => !x.w).map((x) => x.n);
+    if (bad.length) return { ok: false, error: "worker_not_found", names: bad, booking: brief(r) };
+    names = [...new Set(ws.map((x) => x.w.ShortName))];
+    if (names.length !== Number(r.WorkersCount || 1)) return { ok: false, error: "workers_count_mismatch", needed: Number(r.WorkersCount || 1), booking: brief(r) };
+    // Same rule as the bot: nobody in two places. Her own hold on this row does not count.
+    const busy = blockers({ ...tabs, Availability: [], Leave: [], BotBookings: tabs.BotBookings.filter((_, i) => i + 1 !== r._row) }, idx);
+    const clash = names.filter((n) => busy.get(idx.find(n).WorkerID).some((b) => clashes(b, span(r).start, span(r).end, r.Area, tokens(cfg.FarAreas))));
+    if (clash.length) return { ok: false, error: "worker_booked", names: clash, booking: brief(r) };
+  }
+  const swapped = asked && !names.some((n) => n.toUpperCase() === asked.trim().toUpperCase());
+  const note = (t) => clean(`${r.Notes ? r.Notes + " | " : ""}${t}`, 1000);
+  const to = normPhone(r.CustomerPhone);
+  let customer;
+  if (input.event === "not_available" || swapped) {
+    await updateRow(token, header, r._row, { Status: "Cancelled", Notes: note(`السايق ${dubaiNow()}: ${swapped ? `${asked.trim()} مب متوفرة` : "ما في عاملات متوفرات"}`) });
+    customer = await tellCustomer(env, to, asked ? SAY.other[lang]() : SAY.none[lang]());
+  } else {
+    await updateRow(token, header, r._row, { Status: test ? "Test" : "Confirmed", AssignedWorker: names.join(", "), Notes: note(`السايق وافق ${dubaiNow()} | ${DRIVER_SENT}`) });
+    customer = await tellCustomer(env, to, SAY.confirmed[lang](cfg));
+    await ownerCopy(env, cfg, { ...r, AssignedWorker: names.join(", ") });
+  }
+  if (customer !== "sent") await alertDriver(env, cfg, r, "Customer NOT told", `The driver answered (${input.event}) but the message to the customer failed. Please tell the customer.`);
+  return { ok: true, event: input.event, code: refOf(r), confirmed: !(input.event === "not_available" || swapped), workers: names, customer_told: customer === "sent" };
+}
 
 // Other bookings of these workers that start before the new end plus the travel hour.
 function nextConflicts(tabs, idx, row, workers, newEnd) {
@@ -696,10 +1060,10 @@ function nextConflicts(tabs, idx, row, workers, newEnd) {
   const ids = new Set(workers.map((w) => (idx.find(w) || {}).WorkerID).filter(Boolean));
   const others = [
     ...records(tabs.Schedule).filter((r) => !cancelled(r.BookingStatus)).map((r) => ({ id: r.BookingID, who: r.WorkerIDs, area: r.Area, s: parseDate(r.BookingDate) + parseTime(r.BookingTime) })),
-    ...records(tabs.BotBookings).filter((r) => !cancelled(r.Status) && r.Status !== "Test").map((r) => ({ id: r.BotBookingID, who: r.AssignedWorker, area: r.Area, s: span(r).start })),
+    ...records(tabs.BotBookings).filter((r) => !cancelled(r.Status) && !testRow(r)).map((r) => ({ id: r.BotBookingID, who: r.AssignedWorker, area: r.Area, s: span(r).start })),
   ];
   return others
-    .filter((o) => o.id !== row.BotBookingID && o.s > start && o.s < newEnd + BUFFER_MIN)
+    .filter((o) => o.id !== row.BotBookingID && o.s > start && o.s < newEnd + gapMin(row.Area, o.area))
     .flatMap((o) => tokens(o.who).map((t) => idx.find(t)).filter((w) => w && ids.has(w.WorkerID)).map((w) => `${w.ShortName}: ${fmtDateTime(o.s)}${o.area ? ` ${o.area}` : ""}`));
 }
 
@@ -710,9 +1074,14 @@ async function driverUpdate(input, body, env) {
   const tabs = await readTabs(token, ["BotBookings", "Settings", "Workers", "Schedule"]);
   const cfg = settingsOf(tabs.Settings);
   const test = !!phone && phone !== normPhone(cfg.DriverWhatsApp) && phone === normPhone(cfg.TestDriverWhatsApp);
-  if (!phone || (!test && phone !== normPhone(cfg.DriverWhatsApp))) return { ok: false, error: "not_allowed" };
+  // The supervisor reports attendance only; everything else is the driver's.
+  const supervisor = !!phone && phone === normPhone(cfg.SupervisorWhatsApp) && input.event === "attendance";
+  if (!phone || (!test && !supervisor && phone !== normPhone(cfg.DriverWhatsApp))) return { ok: false, error: "not_allowed" };
   await markSeen(env, phone);
-  if (!EVENTS[input.event]) return { ok: false, error: "invalid_input", details: ["event must be dropped_off, finished or extended"] };
+  if (["yes", "no", "eta", "car"].includes(input.event)) return answerAsk(input, env, cfg, test, workerIndex(tabs));
+  if (input.event === "attendance") return recordAttendance(input, env, tabs, cfg, test);
+  if (["accepted", "not_available"].includes(input.event)) return answerRequest(input, env, token, tabs, cfg, test);
+  if (!["dropped_off", "finished", "extended"].includes(input.event)) return { ok: false, error: "invalid_input", details: ["event must be dropped_off, finished, extended, accepted, not_available, yes, no, eta, car or attendance"] };
   const header = tabs.BotBookings[0] || [];
   if (DRIVER_COLS.some((c) => !header.includes(c))) throw new Error("BotBookings is missing the driver columns");
 
@@ -754,7 +1123,7 @@ async function driverUpdate(input, body, env) {
     const done = worker ? [worker] : unfinished(r);
     await updateRow(token, header, r._row, { FinishedAt: [r.FinishedAt, ...done.map((t) => `${t} @ ${stamp(at)}`)].filter(Boolean).join("; ") });
     const left = unfinished(r).filter((t) => !done.includes(t));
-    return { ok: true, event: "finished", code: refOf(r), finished: done, finished_at: fmtTime(at), available_from: fmtTime(at + BUFFER_MIN), still_working: left };
+    return { ok: true, event: "finished", code: refOf(r), finished: done, finished_at: fmtTime(at), available_from: fmtTime(at + gapMin(r.Area, "")), still_working: left };
   }
 
   const hours = Number(input.hours);
@@ -777,7 +1146,26 @@ async function driverFollowup(body, env) {
   if (DRIVER_COLS.some((c) => !header.includes(c))) throw new Error("BotBookings is missing the driver columns");
   const cfg = settingsOf(tabs.Settings);
   const now = nowMin();
-  const out = { ok: true, asked: [], alerted: [] };
+  const out = { ok: true, asked: [], alerted: [], waiting: [] };
+  const morning = await morningAsk(env, cfg);
+  if (morning) out.morning = morning;
+  // Requests and questions the driver has not answered: the owner hears once, outside the quiet hours.
+  if (!quiet(now)) {
+    for (const r of records(tabs.BotBookings).filter((x) => pendingRow(x) && !x.DriverAlertedAt)) {
+      if (now < Math.max(parseDateTime(r.CreatedAt), dayOf(now) + QUIET[1]) + REPLY_WAIT) continue; // night requests count from 07:00
+      const res = await alertDriver(env, cfg, r, "Driver did not answer a booking request", `${r.AssignedWorker || "-"}. The customer is waiting for a confirmation.`);
+      if (res.startsWith("sent")) await updateRow(token, header, r._row, { DriverAlertedAt: stamp(now) });
+      out.waiting.push(`${refOf(r)}:${res}`);
+    }
+    const asks = await loadAsks(env);
+    const late = asks.filter((q) => openAsk(q) && !q.alerted && now >= q.at + REPLY_WAIT);
+    for (const q of late) {
+      const res = await notifyOwner(env, { OwnerWhatsApp: cfg.DriverAlertWhatsApp || cfg.OwnerWhatsApp }, `${q.test ? "TEST " : ""}Driver did not answer a question`, `+${q.phone}`, q.about, q.kind === "eta" ? "The customer asked when the driver arrives." : q.kind === "car" ? "The customer asked who is available now." : q.kind === "today" ? "The customer wants a worker today; all may have been extended." : `The customer asked if ${q.worker} is available.`);
+      if (res.startsWith("sent")) q.alerted = true;
+      out.waiting.push(`${q.code}:${res}`);
+    }
+    if (late.length) await saveAsks(env, asks);
+  }
   const due = [false, true].flatMap((test) => driverRows(tabs.BotBookings, test)).filter((r) => unfinished(r).length && !r.DriverAlertedAt && now >= span(r).end + ASK_AFTER && now < span(r).end + DAY);
   for (const r of due) {
     const who = unfinished(r).join(", ");

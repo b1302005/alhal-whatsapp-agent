@@ -116,3 +116,48 @@ Please do not go to this customer.
 ```
 
 - Samples: `Fri 25/12/2026 4:00 pm`, `REGINE, SHARELIN`, `Al Shamkha, house 25`, `6T52`
+
+## 7) Driver booking request (before confirming)
+
+- Name: `driver_booking_request` · Category: Utility · Language: English (`en`)
+- Body:
+
+```
+Booking request, not confirmed yet:
+Date and time: {{1}}
+Worker: {{2}}
+Area and house: {{3}}
+Workers needed: {{4}}
+Booking code: {{5}}
+Are they available? You can also write other names.
+```
+
+- Samples: `Sun 27/12/2026 2:00 pm`, `REGINE`, `Al Falah, house 38`, `1`, `6T52`
+- Quick reply buttons, in this order: `Accept`, `Not available`
+
+## 8) Question to the driver
+
+- Name: `driver_question` · Category: Utility · Language: English (`en`)
+- Body:
+
+```
+Question from the office: {{1}}
+Code: {{2}}
+Please answer here.
+```
+
+- Samples: `Is REGINE available on Sun 27/12/2026 10:00 am? A customer is asking for her.`, `K4TZ`
+- Quick reply buttons, in this order: `Yes`, `No`
+- The code sends button payloads only for the yes/no question. For the others the buttons show but the driver writes his answer.
+
+## 9) Morning attendance
+
+- Name: `morning_attendance` · Category: Utility · Language: English (`en`)
+- Body:
+
+```
+Good morning. Attendance for {{1}}: who is working today, who is off, who is absent, and who is working only half day? Please write the names.
+```
+
+- Sample: `Sun 27/12/2026`
+- No buttons

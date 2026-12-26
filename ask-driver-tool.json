@@ -1,0 +1,54 @@
+{
+  "name": "ask_driver",
+  "description": "Asks the driver a question for this customer. The driver's answer is sent to the customer by the system, not by you. kind=eta: the customer asks when the driver or worker arrives. kind=worker: the customer asks for a worker by name. kind=car: the customer asks who is available now. kind=today: no worker is free today, or the customer's worker is late because another customer extended; asks the driver if anyone will finish today.",
+  "function_id": "d4cef160-7891-49c2-aebc-9272396f2f4d",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "ask_driver"
+        ]
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "eta",
+          "worker",
+          "car",
+          "today"
+        ]
+      },
+      "worker": {
+        "type": "string",
+        "description": "kind=worker only: her name in English letters, e.g. REGINE."
+      },
+      "worker_label": {
+        "type": "string",
+        "description": "kind=worker only: her name as the customer wrote it."
+      },
+      "date": {
+        "type": "string",
+        "description": "kind=worker only: YYYY-MM-DD."
+      },
+      "time": {
+        "type": "string",
+        "description": "kind=worker only: HH:MM 24h."
+      },
+      "language": {
+        "type": "string",
+        "enum": [
+          "ar",
+          "en"
+        ],
+        "description": "The customer's language."
+      }
+    },
+    "required": [
+      "action",
+      "kind",
+      "language"
+    ]
+  }
+}
