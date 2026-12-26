@@ -16,6 +16,7 @@
   - multiple_bookings: «Which booking?» واكتب كل حجز من open_bookings في سطر: code, workers, area, start. لا تختار بنفسك.
   - worker_not_found أو no_open_booking: «Which worker or booking?» مع open_bookings إذا فيها شي.
   - already_finished: «Already noted, thank you.»
+  - tracking_off: `complete_task` بدون أي كلمة.
   - أي خطأ ثاني: «Sorry, not saved. Please call the office.» واستدعِ `notify_owner` بنص رسالته.
 - إذا قال «not yet» أو ما يدري: «OK, please press Finished when she is done, or tell me the extra hours.»
 - **رد على طلب حجز (Booking REQUEST):** Accept أو «ok» = accepted. «Not available» أو «no lady» = not_available. إذا كتب أسامي («send Sheena»)، accepted مع worker.

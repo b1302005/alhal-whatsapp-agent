@@ -475,8 +475,8 @@ assert.equal(sends.at(-1).template.components[0].parameters[0].text, "TEST Booki
   reset();
   tabs.BotBookings = [BB_HEADER.slice(0, 23)];
   await book();
-  assert.equal((await drv({ event: "finished" })).error, "internal_error");
-  assert.equal((await call({ action: "driver_followup" })).error, "internal_error");
+  assert.equal((await drv({ event: "finished" })).error, "tracking_off");
+  assert.equal((await call({ action: "driver_followup" })).tracking, "off", "attendance still runs without the columns");
   sends.length = 0;
   tabs = savedTabs;
   now = NOW(19, 21, 5);

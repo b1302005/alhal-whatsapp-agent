@@ -1083,7 +1083,7 @@ async function driverUpdate(input, body, env) {
   if (["accepted", "not_available"].includes(input.event)) return answerRequest(input, env, token, tabs, cfg, test);
   if (!["dropped_off", "finished", "extended"].includes(input.event)) return { ok: false, error: "invalid_input", details: ["event must be dropped_off, finished, extended, accepted, not_available, yes, no, eta, car or attendance"] };
   const header = tabs.BotBookings[0] || [];
-  if (DRIVER_COLS.some((c) => !header.includes(c))) throw new Error("BotBookings is missing the driver columns");
+  if (DRIVER_COLS.some((c) => !header.includes(c))) return { ok: false, error: "tracking_off" }; // columns not added yet
 
   const now = nowMin();
   const idx = workerIndex(tabs);
@@ -1143,12 +1143,12 @@ async function driverFollowup(body, env) {
   const token = await googleToken(env.GOOGLE_SA_JSON);
   const tabs = await readTabs(token, ["BotBookings", "Settings"]);
   const header = tabs.BotBookings[0] || [];
-  if (DRIVER_COLS.some((c) => !header.includes(c))) throw new Error("BotBookings is missing the driver columns");
   const cfg = settingsOf(tabs.Settings);
   const now = nowMin();
   const out = { ok: true, asked: [], alerted: [], waiting: [] };
   const morning = await morningAsk(env, cfg);
   if (morning) out.morning = morning;
+  if (DRIVER_COLS.some((c) => !header.includes(c))) return { ...out, tracking: "off" }; // columns not added yet: attendance only
   // Requests and questions the driver has not answered: the owner hears once, outside the quiet hours.
   if (!quiet(now)) {
     for (const r of records(tabs.BotBookings).filter((x) => pendingRow(x) && !x.DriverAlertedAt)) {
