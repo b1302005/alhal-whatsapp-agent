@@ -57,9 +57,10 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 - **حي في Kapso:** كود `functions/sheets-booking.js` (آخر commit على الفرع)، والبرومبت مع `customer-driver-prompt.md` و`driver-prompt.md` و`live-memory-prompt.md`، والأدوات الثمان (save_booking فيها ad_price وextra_booking)، ومشغل حضور أشلي.
 - **مب حي:** DriverConfirm = off، أعمدة متابعة السايق في BotBookings، القوالب، driver_followup.
 - lookup_customer يرجع `upcoming_bookings`: من Schedule (H = CustomerID، I = DepartureTime ككسر من اليوم، من معادلة IMPORTRANGE في A2) مع driver_left ومن BotBookings بالرقم. save_booking يرفض `already_booked` لنفس اليوم إلا مع extra_booking=true.
-- المحادثة الشغالة في Kapso تظل على البرومبت اللي بدت فيه. لتحديثها: Workflow → View details → Jump to node (start) → Resume. ما يرسل شي للزبون.
+- المحادثة الشغالة في Kapso تظل على البرومبت اللي بدت فيه، وما تشوف رسايل بدر. **Jump to node + Resume ما يحدثها** (تأكدت 27/12). الحل: Close conversation في الـ Inbox، والرسالة الجاية تبدا run جديد. ما يرسل شي للزبون.
 - مهمة كلاود كل ساعة صارت تتخطى Pending.
 - **صورة الوصول (27/12):** محبوب يطرش صورة البيت مع الأسامي على رقم الشغل ← `driver_update` event=arrived ← `arrivedPhoto` يرفع الصورة ويرسلها للزبون مرة وحدة (KV `arrived`، أو Schedule عمود J = WorkStart). الحجز ينعرف من الأسامي أو place. إذا الزبون ما كلم البوت آخر 24 ساعة، المالك ينتنبه يتأكد. lookup يرجع driver_last_drop بدون مكان الزبون الثاني.
+- **نهاية الشغل (27/12):** `endCheck` داخل driver_followup (مجدول Kapso كل 10 دقايق): قبل النهاية (الوصول + الساعات) بـ 15 لين 25 دقيقة يسأل الزبون عن الزيادة. جوابه `update_booking` kind=finish/extend (التعريف الزايد في update-booking-extra.json)، والسايق ينخبر. KV `ends`. الساعات المفتوحة ما ينسأل عنها.
 - **الحساب (27/12):** مهمة كلاود كل ساعة تكتب الساعات والمجموع من تقرير أشلي في الشيت الرئيسي وتحط Completed. Schedule فيه الحين لين العمود O (14 يوم)، وlookup يرجع `unpaid_bookings` (آخر 3 أيام، bill_ready بس إذا Completed).
 - **BotNote:** أي رقم مكتوب فيه ينقبل كسعر خاص. لا تكتب فيه أرقام ثانية (وقت، ساعات)، اكتبها بالحروف.
 - handoff_to_human ممنوع مع الزباين (27/12): كان يوقف البوت عندهم للأبد. notify_owner بداله.

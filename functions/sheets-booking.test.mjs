@@ -746,7 +746,7 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   await call({ action: "lookup_customer" }, from("971521000101"));
   let ar = await arr({ worker: "ana, bea" });
   assert.equal(ar.sent_to_customer, true); assert.equal(ar.owner_notified, undefined);
-  assert.deepEqual(sends.map((x) => [x.to, x.type, x.image]), [["971521000101", "image", { id: "MEDIA1", caption: "Ana, Bea" }]]);
+  assert.deepEqual(sends.map((x) => [x.to, x.type, x.image]), [["971521000101", "image", { id: "MEDIA1", caption: "Ana, Bea وصلو" }]]);
   assert.equal((await arr({ worker: "ANA, BEA" })).already_sent, true, "not twice");
   assert.equal(sends.length, 1);
   assert.equal((await call({ action: "lookup_customer" }, from("971521000101"))).upcoming_bookings[0].arrived, true);
@@ -760,7 +760,7 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   // someone else went: the place decides; the customer has not written lately, so the owner is told
   ar = await arr({ worker: "JACKIE", place: "shawamekh" });
   assert.equal(ar.sent_to_customer, true); assert.ok(ar.owner_notified);
-  assert.deepEqual(sends[1], { ...sends[1], to: "971521000102", image: { id: "MEDIA1", caption: "Jackie" } });
+  assert.deepEqual(sends[1], { ...sends[1], to: "971521000102", image: { id: "MEDIA1", caption: "Jackie وصلت" } });
   // the sheet already has the arrival time (the owner forwarded it himself)
   start("off"); now = NOW(22, 9, 45);
   tabs.Customers.push(H.map((h) => ({ CustomerID: "CUS101", Phone: "971521000101" }[h] || "")));
@@ -774,6 +774,39 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   const past = (d, st, tot, pay, id = "CUS159") => tabs.Schedule.push(["P" + d + st, `${d}/12/2026`, "11:00 am", "5", "W1 , W2", st, "Shakhbout", id, "", "", "2", "40", tot, pay, "0"]);
   past(21, "Completed", "400", "Unpaid"); past(20, "Confirmed", "320", "Unpaid"); past(19, "Completed", "160", "Paid"); past(21, "Completed", "999", "Unpaid", "CUS002"); past(23, "Confirmed", "200", "Unpaid"); past(18, "Completed", "777", "Unpaid");
   assert.deepEqual((await call({ action: "lookup_customer" }, from("971521000159"))).unpaid_bookings, [{ date: "21/12/2026", bill_ready: true, workers_count: 2, hours: 5, hourly_price: 40, total_aed: 400 }, { date: "20/12/2026", bill_ready: false }]);
+
+  // 20 minutes before the end: the customer is asked, then the driver is told
+  start("off"); now = NOW(22, 13, 0);
+  tabs.Customers.push(H.map((h) => ({ CustomerID: "CUS201", Phone: "971521000201", LocationLink: "https://maps.app.goo.gl/q" }[h] || "")));
+  tabs.Schedule.push(["E1", "22/12/2026", "10:00 am", "4", "W1 , W2", "Confirmed", "الفلاح / Al Falah 1 - No. 38", "CUS201", "", "9:40 am"]);
+  await call({ action: "lookup_customer" }, from(DRIVER)); sends.length = 0;
+  const tick = async () => (await call({ action: "driver_followup" })).ending || [];
+  const C = "971521000201", up = (o) => call({ action: "update_booking", ...o }, from(C));
+  assert.deepEqual(await tick(), [], "13:00, ends 13:40");
+  now = NOW(22, 13, 20);
+  assert.deepEqual(await tick(), ["asked:sent"]);
+  assert.equal(sends[0].to, C); assert.match(sends[0].text.body, /1:40.*تحبون تزيدون وقت/);
+  assert.deepEqual(await tick(), [], "asked once");
+  let en = await up({ kind: "extend" }); assert.equal(en.error, "hours_required");
+  en = await up({ kind: "extend", hours: 1 }); assert.equal(en.ends_at, "2:40 pm"); assert.equal(en.driver_notified, "sent");
+  assert.equal(sends.at(-1).to, DRIVER); assert.match(sends.at(-1).text.body, /New finish time 2:40 pm/);
+  // she is held for the longer time
+  assert.equal((await call({ action: "check_availability", date: "2026-12-22", time: "15:00", hours: 2, workers_count: 1, preferred_worker: "ana" }, from("971521000000"))).error, "worker_unavailable");
+  now = NOW(22, 14, 20);
+  assert.deepEqual(await tick(), ["asked:sent"], "asked again before the new end");
+  en = await up({ kind: "finish" }); assert.equal(en.ends_at, "2:40 pm");
+  assert.match(sends.at(-1).text.body, /pick up at 2:40 pm: ANA, BEA - Al Falah 1 - No. 38[^]*goo.gl/);
+  assert.equal((await up({ kind: "finish" })).already_noted, true);
+  now = NOW(22, 14, 45); assert.deepEqual(await tick(), [], "answered: driver not told twice");
+  // no answer: the driver is told at the end; another customer cannot touch it
+  start("off"); now = NOW(22, 13, 20);
+  tabs.Customers.push(H.map((h) => ({ CustomerID: "CUS201", Phone: C }[h] || "")));
+  tabs.Schedule.push(["E1", "22/12/2026", "10:00 am", "4", "W1", "Confirmed", "MBZ", "CUS201", "", "9:40 am"], ["E2", "22/12/2026", "2:30 pm", "4", "W1", "Confirmed", "MBZ", "CUS001", "", ""], ["E3", "22/12/2026", "10:00 am", "", "W3", "Confirmed", "MBZ", "CUS002", "", "9:40 am"]);
+  assert.deepEqual(await tick(), ["asked:sent"], "open hours are not asked");
+  assert.equal((await call({ action: "update_booking", kind: "finish" }, from("971521000999"))).error, "no_booking");
+  assert.equal((await up({ kind: "extend", hours: 2 })).error, "worker_has_next_booking");
+  now = NOW(22, 13, 45); assert.equal((await tick())[0].startsWith("driver:"), true);
+  assert.deepEqual(await tick(), []);
 
   // discounts switched off in the sheet
   const off = mod.loadPrices(PRICES.map((x) => (x[0] === "Discounts" ? ["Discounts", x[1], "none", ""] : x)));

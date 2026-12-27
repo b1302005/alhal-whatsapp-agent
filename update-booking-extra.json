@@ -1,0 +1,20 @@
+{
+  "kind": {
+    "type": "string",
+    "enum": [
+      "cancel",
+      "change",
+      "finish",
+      "extend"
+    ],
+    "description": "finish: the customer says the ladies are done or he needs no extra time (the driver is told to pick them up). extend: he wants extra hours."
+  },
+  "hours": {
+    "type": "number",
+    "description": "extend only: the extra hours."
+  },
+  "now": {
+    "type": "boolean",
+    "description": "finish only: true if they are finished right now, before the agreed end."
+  }
+}
