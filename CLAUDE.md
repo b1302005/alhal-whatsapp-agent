@@ -53,7 +53,14 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
   3. القوالب 4 و5 و6 لميتا، ثم نشر الـ function، ثم الأداة والبرومبت، ثم Apps Script.
   4. تجربة كل الحالات من رقم التجربة، وبعدها رسالة لمحبوب.
 
-## التأكد من السايق (27/12، **مكتوبة ومجربة محلياً، لسه ما انتشرت**)
+## حالة النشر (27/12، 9:30 الصبح)
+- **حي في Kapso:** كود `functions/sheets-booking.js` (commit 620d043)، والبرومبت مع `customer-driver-prompt.md` و`driver-prompt.md` و`live-memory-prompt.md`، والأدوات الثمان (save_booking فيها ad_price وextra_booking)، ومشغل حضور أشلي.
+- **مب حي:** DriverConfirm = off، أعمدة متابعة السايق في BotBookings، القوالب، driver_followup.
+- lookup_customer يرجع `upcoming_bookings`: من Schedule (بالعمود H = CustomerID، من معادلة IMPORTRANGE في A2) ومن BotBookings بالرقم. save_booking يرفض `already_booked` لنفس اليوم إلا مع extra_booking=true.
+- المحادثة الشغالة في Kapso تظل على البرومبت اللي بدت فيه. لتحديثها: Workflow → View details → Jump to node (start) → Resume. ما يرسل شي للزبون.
+- مهمة كلاود كل ساعة صارت تتخطى Pending.
+
+## التأكد من السايق (27/12، الكود حي، والتشغيل موقوف: DriverConfirm=off)
 طلب المالك: البوت يكلم محبوب بداله قبل ما يأكد، لأن العاملة ممكن تغيب أو تداوم نص يوم.
 - Settings `DriverConfirm`: off (الافتراضي) | today | all. مع today: حجوزات اليوم، وأي حجز يبدأ الساعة 5 العصر أو بعدها في أي يوم (`DriverConfirmFrom`، الافتراضي 17:00، طلب المالك 27/12). الحجز ينكتب `Pending` ويمسك العاملة، وينرسل للسايق Accept / Not available. بعد رده الـ function نفسها ترسل للزبون التأكيد والحسابات أو الاعتذار. لغة الزبون محفوظة في KV `lang:<id>`.
 - السايق يقدر يكتب أسامي ثانية. إذا الزبون طالب عاملة بالاسم والسايق عطى غيرها، ما ينتأكد: ينسأل الزبون.
@@ -65,7 +72,7 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
   - هذا استثناء بطلب المالك من قاعدة «ما يراسل العاملات أبداً»: أشلي بس، وللحضور بس.
 - سعر MBZ للزباين الجدد 40 (طلب المالك 27/12): سطر Prices `HourlyRateNew | Mohamed Bin Zayed City | 40 | New customers from CUS1838`. اللي قبل CUS1838 يظلون على 35. lookup يرجع سعر واحد لكل زبون. `ad_price=true` = شاف إعلان 140 القديم، 35 لحجز واحد. السطر ينكتب **بعد** نشر الـ function، وأداة save_booking تحتاج حقل ad_price (boolean).
 - الخصومات موقوفة 27/12 (سطر Discounts = none، لأن العاملات ناقصات). القيمة القديمة: `Bani Yas / Shakhbout: min 40; Khalifa City: min 35`.
-- **قبل التشغيل:** مهمة كلاود كل ساعة تنسخ الحجوزات من BotBookings للشيت الرئيسي، وتعليماتها الحين ما تستثني Pending. لازم تتعدل تنسخ Confirmed بس، وإلا الحجز اللي ما وافق عليه السايق يطلع في الآب شيت مؤكد.
+- مهمة كلاود كل ساعة تنسخ Confirmed بس من BotBookings (تعدلت 27/12).
 - النشر: نفس ترتيب متابعة السواق، ومعاها القالبين 7 و8، وأداة ask_driver، وآخر شي DriverConfirm=today بعد التجربة من رقم التجربة.
 
 ## الملفات
