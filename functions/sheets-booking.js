@@ -62,6 +62,8 @@ async function handler(request, env) {
       update_booking: () => updateBooking(input, body, env),
       notify_owner: () => ownerAlert(input, body, env),
       ask_driver: () => askDriver(input, body, env),
+      // Gives the model a place for its reason, so it does not write it to the customer (happened twice on 27/12). Sends nothing.
+      stay_silent: () => ({ ok: true, next_step: "Nothing is sent. Call complete_task now and write no text at all." }),
       driver_update: () => driverUpdate(input, body, env),
       driver_digest: () => driverDigest(body, env),
       driver_followup: () => driverFollowup(body, env),
@@ -221,7 +223,7 @@ function ownBookings(tabs, phone, customer, now, came = {}, ends = {}) {
   const list = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => names.get(x.toUpperCase()) || x);
   // When the driver sets off: the time in the owner's sheet, else half an hour before in MBZ and 45 minutes elsewhere (rounds leave then).
   const leaves = (r, start) => { const t = sheetTime(r.DepartureTime); return isNaN(t) ? leaveAt(start, r.Area, 45) : parseDate(r.BookingDate) + t; };
-  const row = (r, workers, count, status) => ({ start: parseDate(r.BookingDate) + parseTime(r.BookingTime), leaves: leaves(r, parseDate(r.BookingDate) + parseTime(r.BookingTime)), hours: openHours(r) ? 0 : Number(r.Hours) || 0, workers: list(workers), count: Number(count) || 0, area: r.Area, status, arrivedAt: parseDate(r.BookingDate) + sheetTime(r.WorkStart) });
+  const row = (r, workers, count, status) => ({ start: parseDate(r.BookingDate) + parseTime(r.BookingTime), leaves: leaves(r, parseDate(r.BookingDate) + parseTime(r.BookingTime)), hours: openHours(r) ? 0 : Number(r.Hours) || 0, workers: list(workers), count: Number(count) || 0, area: r.Area, price: Number(r.HourlyPrice) || 0, total: Number(r.TotalAmount) || 0, status, arrivedAt: parseDate(r.BookingDate) + sheetTime(r.WorkStart) });
   const id = customer && customer.CustomerID;
   const owner = records(tabs.Schedule || []).filter((r) => id && r.CustomerID === id && !cancelled(r.BookingStatus)).map((r) => row(r, r.WorkerIDs, 0, r.BookingStatus || "Confirmed"));
   const bot = mine(tabs.BotBookings || [], phone).map((r) => row(r, r.AssignedWorker, r.WorkersCount, r.Status));
@@ -1325,10 +1327,13 @@ async function endAnswer(input, body, env) {
     return { ok: false, error: "worker_has_next_booking", workers: busy, owner_notified: owner };
   }
   // Asked again 20 minutes before the new end.
-  ends[b.key] = { end, extended: true };
+  ends[b.key] = { end, extended: true, extra: (e.extra || 0) + hours };
   await saveEnds(env, ends);
   const driver = await tellDriver(env, cfg, `EXTRA TIME +${hours}h: ${jobText(b)}\nNew finish time ${fmtTime(end)}. Please do not pick up before.`);
-  return { ok: true, status: "extended", ends_at: fmtTime(end), driver_notified: driver };
+  // The new bill, when the old one and the rate are known: he usually asks for it in the same message.
+  const extra = (e.extra || 0) + hours;
+  const total = b.total && b.price && b.workers.length ? b.total + extra * b.price * b.workers.length : undefined;
+  return { ok: true, status: "extended", ends_at: fmtTime(end), total_aed: total, driver_notified: driver };
 }
 
 // Uploads the picture first: with a plain link Meta accepts the message and may fail to fetch it later, unseen.

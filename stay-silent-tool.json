@@ -1,0 +1,24 @@
+{
+  "name": "stay_silent",
+  "description": "Use this, and write no text, when no reply is due: the owner himself is talking to the customer, or the message is only thanks, ok or a reaction after a finished matter, or the sender is not a customer. Put the reason in the reason field. Nothing is sent to anyone. Then call complete_task.",
+  "function_id": "d4cef160-7891-49c2-aebc-9272396f2f4d",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "stay_silent"
+        ]
+      },
+      "reason": {
+        "type": "string",
+        "description": "Why no reply is due. Never shown to anyone."
+      }
+    },
+    "required": [
+      "action",
+      "reason"
+    ]
+  }
+}

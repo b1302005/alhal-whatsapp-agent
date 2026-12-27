@@ -810,6 +810,7 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   assert.deepEqual(await tick(), [], "asked once");
   let en = await up({ kind: "extend" }); assert.equal(en.error, "hours_required");
   en = await up({ kind: "extend", hours: 1 }); assert.equal(en.ends_at, "2:40 pm"); assert.equal(en.driver_notified, "sent");
+  sends.length && assert.equal((await call({ action: "stay_silent", reason: "x" }, from(C))).ok, true);
   assert.equal(sends.at(-1).to, DRIVER); assert.match(sends.at(-1).text.body, /New finish time 2:40 pm/);
   // she is held for the longer time
   assert.equal((await call({ action: "check_availability", date: "2026-12-22", time: "15:00", hours: 2, workers_count: 1, preferred_worker: "ana" }, from("971521000000"))).error, "worker_unavailable");
