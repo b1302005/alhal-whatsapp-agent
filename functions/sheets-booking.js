@@ -636,6 +636,8 @@ async function saveBooking(input, body, env) {
     payment_accounts: paymentAccounts(cfg),
     driver,
     owner_copy: owner,
+    // Without this the model sometimes ended the chat right after saving and the customer never heard that he is booked.
+    next_step: "The customer has NOT been told yet. Write him the confirmation message now. Call complete_task only together with it or after it.",
   };
 }
 
