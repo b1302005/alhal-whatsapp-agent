@@ -536,8 +536,39 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   assert.ok(acc.confirmed && acc.customer_told);
   assert.deepEqual([row(1).Status, row(1).AssignedWorker], ["Confirmed", "CARA"]);
   assert.ok(row(1).Notes.includes("أُرسل للسواق"), "nightly run will not send it again");
-  assert.ok(toCust()[0].startsWith("تم تأكيد الحجز.") && toCust()[0].includes("AE29"));
+  assert.ok(toCust()[0].startsWith("تم التأكيد، الساعة 2."));
   assert.equal((await drv({ event: "accepted" })).error, "no_open_request", "cannot be accepted twice");
+
+  // he can only come later: the time moves and the customer reads it
+  start("today");
+  await call(booking({ time: "14:00" }), from(CUST));
+  assert.ok((await drv({ event: "accepted", time: "3:00" })).confirmed);
+  assert.equal(row(1).BookingTime, "3:00 pm");
+  assert.ok(toCust()[0].startsWith("تم التأكيد، العاملة بتوصل الساعة 3 تقريباً."), toCust()[0]);
+
+  // the gate: the owner answered him, so the agent does not run
+  {
+    const iso = (m) => new Date(Date.now() - m * 60000).toISOString();
+    const gate = async (phone, messages) => (await (await mod.handler(new Request("https://x", { method: "POST", body: JSON.stringify({ available_edges: ["reply", "silent"], execution_context: { context: { phone_number: phone } }, whatsapp_context: { conversation: {}, messages } }) }), env)).json()).next_edge;
+    const own = (t, m) => ({ direction: "outbound", origin: "business_app", content: t, created_at: iso(m) }), bot = (t, m) => ({ direction: "outbound", origin: "cloud_api", content: t, created_at: iso(m) }), cu = (t, m = 0, x = {}) => ({ direction: "inbound", origin: "cloud_api", content: t, message_type: "text", created_at: iso(m), ...x });
+    const G = "971521000777";
+    assert.equal(await gate(G, [cu("مرحبا")]), "reply");
+    assert.equal(await gate(G, [cu("متى"), own("الساعه ٣", 1), cu("تمام")].map((m, i) => ({ ...m, created_at: iso(3 - i) }))), "silent");
+    assert.equal(await gate(G, [cu("وين هم")]), "silent", "next conversation, the owner still holds it");
+    kv.clear();
+    assert.equal(await gate(G, [own("الساعه ٣", 90), cu("تبي شغالة باجر")]), "reply", "an hour later the bot is back");
+    assert.equal(await gate(G, [own("هلا", 5), bot("تحبون تزيدون وقت؟", 2), cu("تمام")]), "reply", "the bot asked after him");
+    assert.equal(await gate(G, [bot("280", 2), cu("مشكور")]), "silent");
+    assert.equal(await gate(G, [cu("مشكور"), cu("كم الحساب")]), "reply");
+    assert.equal(await gate(G, [cu("👍", 0, { message_type: "reaction" })]), "silent");
+    assert.equal(await gate(DRIVER, [own("Now send", 1), cu("Ashley")]), "reply", "the driver's photos still go through");
+    // location: to the driver for a job today, once, even while the owner is on it
+    start("off"); kv.clear();
+    await call(booking({ time: "14:00", location_link: "" }), from(CUST)); await call({ action: "lookup_customer" }, from(DRIVER)); sends.length = 0;
+    const loc = [own("طرش الموقع", 1), cu("Https://maps.google.com/?q=24.5,54.57")];
+    assert.equal(await gate(CUST, loc), "silent"); await gate(CUST, loc);
+    assert.equal(sends.filter((x) => x.to === DRIVER && /24.5,54.57/.test(JSON.stringify(x))).length, 1);
+  }
 
   // a later day is confirmed directly in today mode, and waits in all mode
   assert.equal((await call(booking({ date: "2026-12-22" }), from(CUST))).status, "Confirmed");

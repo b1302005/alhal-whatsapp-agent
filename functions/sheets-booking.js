@@ -41,10 +41,71 @@ const ASKS_PER_DAY = 6; // questions one customer can cause in a day
 const QUIET = [22 * 60, 7 * 60]; // no questions to the driver between 22:00 and 07:00
 const WINDOW_MIN = 23 * 60 + 30; // WhatsApp free-form window is 24h; keep a margin
 const DRIVER_COLS = ["DroppedOffAt", "EndTime", "FinishedAt", "DriverAskedAt", "DriverAlertedAt"];
-const UPDATABLE = new Set(["Status", "Notes", "PaymentStatus", "PaymentMethod", "ReceiptLink", "PaymentDate", "AssignedWorker", ...DRIVER_COLS]);
+const UPDATABLE = new Set(["Status", "Notes", "PaymentStatus", "PaymentMethod", "ReceiptLink", "PaymentDate", "AssignedWorker", "BookingTime", ...DRIVER_COLS]);
 const BOOKING_TABS = ["Customers", "Prices", "Settings", "Workers", "Availability", "Leave", "Schedule", "BotBookings"];
 
 let cachedToken = null; // { token, exp }
+
+// ---------- Gate: does the agent run at all for this message? ----------
+// Owner's order (27/12): once he has answered a customer himself, the bot neither speaks nor changes anything. The model kept
+// writing its reasons to the customer, so this is decided here and not by the model. Any error lets the agent run.
+const OWNER_HOLD = 60; // minutes after the owner's own message
+const THANKS = /^[\s.!،,~❤♥️💕🌹👍🏻🏼🏽🏾🏿🙏👌]*(مشكور\S*|شكرا\S*|شكراً|تسلم\S*|يعطيك العافيه|يعطيك العافية|thanks?( you)?|thank u|thx)?[\s.!،,❤♥️💕🌹👍🏻🏼🏽🏾🏿🙏👌]*$/i;
+const msgAt = (m) => { const v = m.created_at || m.timestamp || (m.kapso && m.kapso.created_at); const t = /^\d{9,11}$/.test(String(v)) ? Number(v) * 1000 : Date.parse(v); return isNaN(t) ? 0 : t; };
+const msgOf = (m, k) => m[k] !== undefined ? m[k] : m.kapso && m.kapso[k];
+const msgText = (m) => String(m.content || (m.text && m.text.body) || (m.kapso && m.kapso.content) || m.body || "").trim();
+const msgKind = (m) => String(m.message_type || m.type || "").toLowerCase();
+const isOwner = (m) => /business_app/i.test(msgOf(m, "origin") || "");
+function mapLink(m) {
+  const url = msgText(m).match(/https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.[a-z.]+|(www\.)?google\.[a-z.]+\/maps)\S*/i);
+  if (url) return url[0];
+  const raw = JSON.stringify(m);
+  const la = raw.match(/"?latitude\\?"?\s*[:=]\s*\\?"?(-?\d+\.\d+)/i), lo = raw.match(/"?longitude\\?"?\s*[:=]\s*\\?"?(-?\d+\.\d+)/i);
+  if (la && lo) return `https://maps.google.com/?q=${la[1]},${lo[1]}`;
+  const pair = msgKind(m) === "location" && msgText(m).match(/(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/);
+  return pair ? `https://maps.google.com/?q=${pair[1]},${pair[2]}` : "";
+}
+
+async function gate(body, env) {
+  const go = (next_edge, why) => { console.log(`gate ${next_edge} ${why}`); return { next_edge, vars: {} }; };
+  try {
+    const phone = senderPhone(body);
+    const all = ((body.whatsapp_context && body.whatsapp_context.messages) || []).slice().sort((a, b) => msgAt(a) - msgAt(b));
+    if (!phone || !all.length) return go("reply", "no messages");
+    const token = await googleToken(env.GOOGLE_SA_JSON);
+    const tabs = await readTabs(token, BOOKING_TABS);
+    const cfg = settingsOf(tabs.Settings);
+    if ([cfg.DriverWhatsApp, cfg.SupervisorWhatsApp, cfg.TestDriverWhatsApp].map(normPhone).includes(phone)) return go("reply", "staff");
+    const out = (m) => /outbound/i.test(msgOf(m, "direction") || "");
+    const last = all.filter(out).pop();
+    const fresh = all.slice(last ? all.lastIndexOf(last) + 1 : 0).filter((m) => !out(m));
+    const link = fresh.map(mapLink).filter(Boolean).pop();
+    if (link) await passLocation(env, cfg, tabs, phone, link);
+    const now = Date.now();
+    if (last && isOwner(last)) await kvPut(env, `owner:${phone}`, String(msgAt(last) || now), OWNER_HOLD * 60);
+    const owner = last ? (isOwner(last) ? msgAt(last) || now : 0) : Number(await kvGet(env, `owner:${phone}`)) || 0;
+    if (owner && now - owner < OWNER_HOLD * 60000) return go("silent", "owner is on it");
+    if (last && !isOwner(last)) await kvPut(env, `owner:${phone}`, "0", 60); // the bot spoke after him: the chat is the bot's again
+    // Thanks or a reaction and nothing else. A bare 👍 after a question of ours is an answer, so that one goes to the agent.
+    const asked = last && /[?؟]\s*$/.test(msgText(last));
+    if (fresh.length && !asked && fresh.every((m) => msgKind(m) === "reaction" || (["", "text"].includes(msgKind(m)) && msgText(m) && THANKS.test(msgText(m))))) return go("silent", "thanks only");
+    return go("reply", "customer");
+  } catch (e) {
+    return go("reply", `error ${String((e && e.message) || e).slice(0, 80)}`);
+  }
+}
+
+// The customer's location goes straight to the driver when his job is today (owner's order, 27/12). Once per link.
+async function passLocation(env, cfg, tabs, phone, link) {
+  const now = nowMin();
+  const c = findCustomer(tabs.Customers, phone);
+  if (c && c.LocationLink === link) return "known";
+  const b = ownBookings(tabs, phone, c, now, await arrivals(env), await loadEnds(env)).find((x) => !x.arrived && dayOf(x.start) === dayOf(now));
+  if (!b || (await kvGet(env, `loc:${phone}`)) === link) return "none";
+  const res = await tellDriver(env, cfg, `Location for ${fmtTime(b.start)}, ${jobText(b)}:\n${link}\nCustomer: +${phone}`);
+  if (/sent/.test(String(res))) await kvPut(env, `loc:${phone}`, link, 86400);
+  return res;
+}
 
 async function handler(request, env) {
   let body;
@@ -54,6 +115,8 @@ async function handler(request, env) {
     return json({ ok: false, error: "invalid_json" }, 400);
   }
   try {
+    // The decide step before the agent: called by the workflow itself, with the labels it may choose from.
+    if (Array.isArray(body.available_edges)) return json(await gate(body, env));
     const input = body.input || {};
     const actions = {
       lookup_customer: () => lookupCustomer(body, env),
@@ -821,7 +884,7 @@ function sendToDriver(env, to, r) {
 // The booking is not confirmed yet: the driver accepts it, or says nobody is free.
 function requestDriver(env, to, r) {
   const p = driverParams(r);
-  const text = `Booking REQUEST, not confirmed yet\n${driverText(p).split("\n").slice(1).join("\n")}\nWorkers needed: ${r.WorkersCount}\nBooking code: ${refOf(r)}\nAre they available? You can also write other names.`;
+  const text = `Booking REQUEST, not confirmed yet\n${driverText(p).split("\n").slice(1).join("\n")}\nWorkers needed: ${r.WorkersCount}\nBooking code: ${refOf(r)}\nAre they available? If you can only come later, write the time. You can also write other names.`;
   return sendButtons(env, to, r, ["accepted", "not_available"], TEMPLATES.driverRequest, [p[0], p[1], p[2], String(r.WorkersCount), refOf(r)], text);
 }
 
@@ -846,10 +909,12 @@ const alertDriver = (env, cfg, r, kind, details) =>
 // ---------- Questions to the driver, and answers to the customer ----------
 
 const SAY = {
+  // A known customer gets one line, as the owner writes it; a new one also gets the accounts.
   confirmed: {
-    ar: (b) => `تم تأكيد الحجز.\nالدفع بعد الشغل كاش أو تحويل:\nبنك المارية: ${b.BankMaryahIBAN || "-"}\nADIB: ${b.BankADIBAccount || "-"}\nوإذا حولت ارسل صورة الإيصال هني.`,
-    en: (b) => `Your booking is confirmed.\nPayment after the job, cash or transfer:\nAl Maryah Bank: ${b.BankMaryahIBAN || "-"}\nADIB: ${b.BankADIBAccount || "-"}\nIf you transfer, please send the receipt photo here.`,
+    ar: (b, t, moved, known) => `تم التأكيد، ${moved ? "العاملة بتوصل " : ""}الساعة ${t}${moved ? " تقريباً" : ""}.${known ? "" : `\nالدفع بعد الشغل كاش أو تحويل:\nبنك المارية: ${b.BankMaryahIBAN || "-"}\nADIB: ${b.BankADIBAccount || "-"}`}`,
+    en: (b, t, moved, known) => `Confirmed, ${moved ? "she will arrive at about" : "at"} ${t}.${known ? "" : `\nPayment after the job, cash or transfer:\nAl Maryah Bank: ${b.BankMaryahIBAN || "-"}\nADIB: ${b.BankADIBAccount || "-"}`}`,
   },
+  waiting: { ar: () => "بعدني أنتظر رد السايق، وأرد عليك أول ما يرد.", en: () => "Still waiting for the driver. I will tell you as soon as he answers." },
   none: { ar: () => "السموحة، ما في عاملة متوفرة هالوقت. أي وقت ثاني يناسبك؟", en: () => "Sorry, no worker is available at that time. Which other time suits you?" },
   today: { ar: (t) => `تقريباً بعد الساعة ${t} بيكون متوفر اليوم. يناسبك؟`, en: (t) => `A worker should be free today at about ${t}. Does that suit you?` },
   tomorrow: { ar: () => "السموحة، الزباين زادوا وقت اليوم وما في عاملة خلصت. نقدر نأجل الموعد لباجر، أي ساعة تناسبك؟", en: () => "Sorry, today's customers extended their time and no worker is free yet. Can we move it to tomorrow? What time suits you?" },
@@ -862,6 +927,7 @@ const SAY = {
   until: { ar: (n, t) => `${n} متوفرة لين الساعة ${t} بس. يناسبك؟`, en: (n, t) => `${n} is available only until ${t}. Is that fine?` },
   no: { ar: (n) => `السموحة، ${n} مب متوفرة. تبا وحدة ثانية؟`, en: (n) => `Sorry, ${n} is not available. Would you like another worker?` },
 };
+const plainTime = (min) => fmtTime(min).replace(/ [ap]m$/, "").replace(/:00$/, ""); // as the owner writes it: 3, 5:30
 const arTime = (min) => fmtTime(min).replace(" am", " الصبح").replace(" pm", min % DAY < 15 * 60 ? " الظهر" : " المسا");
 async function tellCustomer(env, to, text) {
   if (!env.KAPSO_API_KEY || !to) return "not_configured";
@@ -1124,6 +1190,15 @@ async function answerRequest(input, env, token, tabs, cfg, test) {
     const clash = names.filter((n) => busy.get(idx.find(n).WorkerID).some((b) => clashes(b, span(r).start, span(r).end, r.Area, tokens(cfg.FarAreas))));
     if (clash.length) return { ok: false, error: "worker_booked", names: clash, booking: brief(r) };
   }
+  // "At 3": he can come, but later than asked. A bare 3 means the afternoon.
+  let start = span(r).start;
+  if (input.event === "accepted" && input.time) {
+    let t = parseTime(input.time);
+    if (isNaN(t)) return { ok: false, error: "invalid_input", details: ["time must be HH:MM"] };
+    if (t < 7 * 60) t += 12 * 60;
+    start = dayOf(start) + t;
+  }
+  const moved = start !== span(r).start;
   const swapped = asked && !names.some((n) => n.toUpperCase() === asked.trim().toUpperCase());
   const note = (t) => clean(`${r.Notes ? r.Notes + " | " : ""}${t}`, 1000);
   const to = normPhone(r.CustomerPhone);
@@ -1132,9 +1207,9 @@ async function answerRequest(input, env, token, tabs, cfg, test) {
     await updateRow(token, header, r._row, { Status: "Cancelled", Notes: note(`السايق ${dubaiNow()}: ${swapped ? `${asked.trim()} مب متوفرة` : "ما في عاملات متوفرات"}`) });
     customer = await tellCustomer(env, to, asked ? SAY.other[lang]() : SAY.none[lang]());
   } else {
-    await updateRow(token, header, r._row, { Status: test ? "Test" : "Confirmed", AssignedWorker: names.join(", "), Notes: note(`السايق وافق ${dubaiNow()} | ${DRIVER_SENT}`) });
-    customer = await tellCustomer(env, to, SAY.confirmed[lang](cfg));
-    await ownerCopy(env, cfg, { ...r, AssignedWorker: names.join(", ") });
+    await updateRow(token, header, r._row, { Status: test ? "Test" : "Confirmed", AssignedWorker: names.join(", "), ...(moved ? { BookingTime: fmtTime(start) } : {}), Notes: note(`السايق وافق ${dubaiNow()}${moved ? ` على الساعة ${fmtTime(start)} بدال ${r.BookingTime}` : ""} | ${DRIVER_SENT}`) });
+    customer = await tellCustomer(env, to, SAY.confirmed[lang](cfg, plainTime(start), moved, !!r.CustomerID));
+    await ownerCopy(env, cfg, { ...r, AssignedWorker: names.join(", "), BookingTime: fmtTime(start) });
   }
   if (customer !== "sent") await alertDriver(env, cfg, r, "Customer NOT told", `The driver answered (${input.event}) but the message to the customer failed. Please tell the customer.`);
   return { ok: true, event: input.event, code: refOf(r), confirmed: !(input.event === "not_available" || swapped), workers: names, customer_told: customer === "sent" };
@@ -1409,13 +1484,18 @@ async function driverFollowup(body, env) {
   if (morning) out.morning = morning;
   const ending = await endCheck(env, cfg, tabs, now);
   if (ending.length) out.ending = ending;
-  if (DRIVER_COLS.some((c) => !header.includes(c))) return { ...out, tracking: "off" }; // columns not added yet: attendance only
   // Requests and questions the driver has not answered: the owner hears once, outside the quiet hours.
   if (!quiet(now)) {
-    for (const r of records(tabs.BotBookings).filter((x) => pendingRow(x) && !x.DriverAlertedAt)) {
+    for (const r of records(tabs.BotBookings).filter((x) => pendingRow(x))) {
+      if (await kvGet(env, `late:${r.BotBookingID}`)) continue;
       if (now < Math.max(parseDateTime(r.CreatedAt), dayOf(now) + QUIET[1]) + REPLY_WAIT) continue; // night requests count from 07:00
       const res = await alertDriver(env, cfg, r, "Driver did not answer a booking request", `${r.AssignedWorker || "-"}. The customer is waiting for a confirmation.`);
-      if (res.startsWith("sent")) await updateRow(token, header, r._row, { DriverAlertedAt: stamp(now) });
+      // The driver is reminded and the customer is not left in silence, even if the owner cannot be reached.
+      await kvPut(env, `late:${r.BotBookingID}`, "1", 86400);
+      if (!testRow(r)) {
+        await tellDriver(env, cfg, `Please answer: ${r.AssignedWorker || `${r.WorkersCount} ladies`}, ${r.Area}, ${fmtTime(span(r).start)}. Booking ${refOf(r)}. Available? What time?`);
+        await tellCustomer(env, normPhone(r.CustomerPhone), SAY.waiting[(await kvGet(env, `lang:${r.BotBookingID}`)) === "en" ? "en" : "ar"]());
+      }
       out.waiting.push(`${refOf(r)}:${res}`);
     }
     const asks = await loadAsks(env);
@@ -1427,6 +1507,7 @@ async function driverFollowup(body, env) {
     }
     if (late.length) await saveAsks(env, asks);
   }
+  if (DRIVER_COLS.some((c) => !header.includes(c))) return { ...out, tracking: "off" }; // columns not added yet
   const due = [false, true].flatMap((test) => driverRows(tabs.BotBookings, test)).filter((r) => unfinished(r).length && !r.DriverAlertedAt && now >= span(r).end + ASK_AFTER && now < span(r).end + DAY);
   for (const r of due) {
     const who = unfinished(r).join(", ");
