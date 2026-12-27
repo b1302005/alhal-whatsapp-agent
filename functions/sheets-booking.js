@@ -225,6 +225,16 @@ function ownBookings(tabs, phone, customer, now) {
     .filter((b) => !isNaN(b.start) && (b.hours ? b.start + b.hours * 60 : dayOf(b.start) + DAY) >= now && !/complete/i.test(b.status))
     .sort((a, b) => a.start - b.start);
 }
+// The sender's jobs of the last 3 days that are not paid. Older rows are left out: some were paid without being marked. The bill may be told only once the job is Completed
+// in the owner's sheet, i.e. its hours come from the supervisor's report; the amount is the sheet's, never worked out here.
+function openBills(tabs, customer, now) {
+  const id = customer && customer.CustomerID;
+  return records(tabs.Schedule || []).filter((r) => id && r.CustomerID === id && !cancelled(r.BookingStatus) && !/^paid/i.test(r.PaymentStatus) && parseDate(r.BookingDate) >= dayOf(now) - 3 * DAY && parseDate(r.BookingDate) + (sheetTime(r.BookingTime) || 0) < now).map((r) => {
+    const total = Number(r.TotalAmount), hours = Number(r.Hours);
+    const ready = /complete/i.test(r.BookingStatus) && total > 0 && hours > 0;
+    return { date: r.BookingDate, bill_ready: ready, ...(ready ? { workers_count: Number(r.WorkersCount) || undefined, hours, hourly_price: Number(r.HourlyPrice) || undefined, tools_aed: Number(r.Tools) || undefined, total_aed: total } : {}) };
+  });
+}
 const showBooking = (b) => ({ ...(b.arrived ? { arrived: true } : {}), driver_leaves: fmtTime(b.leaves), driver_left: nowMin() >= b.leaves, when: fmtDateTime(b.start), hours: b.hours || "open", workers: b.workers, workers_count: b.workers.length || b.count || undefined, area: b.area, status: b.status });
 
 async function lookupCustomer(body, env) {
@@ -247,11 +257,12 @@ async function lookupCustomer(body, env) {
   const came = await arrivals(env);
   const bookings = ownBookings(tabs, phone, c, now).map((b) => showBooking({ ...b, arrived: b.arrived || !!came[`${phone}@${b.start}`] }));
   if (phone) await markSeen(env, phone);
+  const bills = openBills(tabs, c, now);
   // Where the driver has got to today, for a customer still waiting. Only the time: never another customer's place.
   const waiting = bookings.find((b) => !b.arrived && b.driver_left);
   const drops = [...Object.values(came), ...records(tabs.Schedule).filter((r) => parseDate(r.BookingDate) === dayOf(now)).map((r) => dayOf(now) + sheetTime(r.WorkStart))].filter((t) => dayOf(t) === dayOf(now) && t <= now);
   if (waiting && drops.length) waiting.driver_last_drop = fmtTime(Math.max(...drops));
-  return { ok: true, ...testDriver, ...customer, ...(bookings.length ? { upcoming_bookings: bookings } : {}), prices: prices.rules, payment_accounts: paymentAccounts(cfg) };
+  return { ok: true, ...testDriver, ...customer, ...(bookings.length ? { upcoming_bookings: bookings } : {}), ...(bills.length ? { unpaid_bookings: bills } : {}), prices: prices.rules, payment_accounts: paymentAccounts(cfg) };
 }
 
 // ---------- Prices ----------

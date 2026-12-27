@@ -30,7 +30,7 @@ const freshTabs = () => ({
   Workers: [["WorkerID", "ShortName"], ["W1", "ANA"], ["W2", "BEA"], ["W3", "CARA"]],
   Availability: [["WorkerID", "ShortName", "WhatsApp", "Available", "Until"], ["W1", "ANA", "971500000001", "TRUE"], ["W2", "BEA", "971500000002", "TRUE"], ["", "", "", "FALSE"]],
   Leave: [["WorkerID", "StartDate", "EndDate", "Status"]],
-  Schedule: [["BookingID", "BookingDate", "BookingTime", "Hours", "WorkerIDs", "BookingStatus", "Area", "CustomerID", "DepartureTime", "WorkStart"]],
+  Schedule: [["BookingID", "BookingDate", "BookingTime", "Hours", "WorkerIDs", "BookingStatus", "Area", "CustomerID", "DepartureTime", "WorkStart", "WorkersCount", "HourlyPrice", "TotalAmount", "PaymentStatus", "Tools"]],
   BotBookings: [BB_HEADER],
 });
 let tabs = freshTabs();
@@ -767,6 +767,13 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   tabs.Schedule.push(["A1", "22/12/2026", "10:00 am", "4", "W1", "Confirmed", "MBZ", "CUS101", "", "0.4006944444"]);
   assert.equal((await arr({ worker: "ANA" })).already_sent, true);
   assert.equal(sends.length, 0);
+
+  // the bill: only his own, only after the hours are confirmed
+  start("off"); now = NOW(22, 10);
+  tabs.Customers.push(H.map((h) => ({ CustomerID: "CUS159", Phone: "971521000159" }[h] || "")));
+  const past = (d, st, tot, pay, id = "CUS159") => tabs.Schedule.push(["P" + d + st, `${d}/12/2026`, "11:00 am", "5", "W1 , W2", st, "Shakhbout", id, "", "", "2", "40", tot, pay, "0"]);
+  past(21, "Completed", "400", "Unpaid"); past(20, "Confirmed", "320", "Unpaid"); past(19, "Completed", "160", "Paid"); past(21, "Completed", "999", "Unpaid", "CUS002"); past(23, "Confirmed", "200", "Unpaid"); past(18, "Completed", "777", "Unpaid");
+  assert.deepEqual((await call({ action: "lookup_customer" }, from("971521000159"))).unpaid_bookings, [{ date: "21/12/2026", bill_ready: true, workers_count: 2, hours: 5, hourly_price: 40, total_aed: 400 }, { date: "20/12/2026", bill_ready: false }]);
 
   // discounts switched off in the sheet
   const off = mod.loadPrices(PRICES.map((x) => (x[0] === "Discounts" ? ["Discounts", x[1], "none", ""] : x)));
