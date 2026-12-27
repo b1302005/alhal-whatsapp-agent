@@ -235,7 +235,7 @@ function ownBookings(tabs, phone, customer, now, came = {}, ends = {}) {
       const at = isNaN(b.arrivedAt) ? came[key] : b.arrivedAt;
       // The hours run from the arrival; an extension the customer asked for moves the end.
       const end = (ends[key] && ends[key].end) || (b.hours ? (at || b.start) + b.hours * 60 : null);
-      return { ...b, key, arrived: !!at, end };
+      return { ...b, key, arrived: !!at, from: at || b.start, end };
     })
     // Open hours: show it for the rest of the day.
     .filter((b) => !isNaN(b.start) && (b.end ? b.end + 30 : dayOf(b.start) + DAY) >= now && !/complete/i.test(b.status))
@@ -1327,12 +1327,13 @@ async function endAnswer(input, body, env) {
     return { ok: false, error: "worker_has_next_booking", workers: busy, owner_notified: owner };
   }
   // Asked again 20 minutes before the new end.
-  ends[b.key] = { end, extended: true, extra: (e.extra || 0) + hours };
+  ends[b.key] = { end, extended: true };
   await saveEnds(env, ends);
   const driver = await tellDriver(env, cfg, `EXTRA TIME +${hours}h: ${jobText(b)}\nNew finish time ${fmtTime(end)}. Please do not pick up before.`);
   // The new bill, when the old one and the rate are known: he usually asks for it in the same message.
-  const extra = (e.extra || 0) + hours;
-  const total = b.total && b.price && b.workers.length ? b.total + extra * b.price * b.workers.length : undefined;
+  // Measured from the hours written next to the old bill, so it stays right if the sheet was updated in between.
+  const extra = Math.round((end - b.from) / 30) / 2 - b.hours;
+  const total = b.total && b.price && b.hours && b.workers.length ? b.total + extra * b.price * b.workers.length : undefined;
   return { ok: true, status: "extended", ends_at: fmtTime(end), total_aed: total, driver_notified: driver };
 }
 

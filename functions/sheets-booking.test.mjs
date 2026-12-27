@@ -799,7 +799,7 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   // 20 minutes before the end: the customer is asked, then the driver is told
   start("off"); now = NOW(22, 13, 0);
   tabs.Customers.push(H.map((h) => ({ CustomerID: "CUS201", Phone: "971521000201", LocationLink: "https://maps.app.goo.gl/q" }[h] || "")));
-  tabs.Schedule.push(["E1", "22/12/2026", "10:00 am", "4", "W1 , W2", "Confirmed", "الفلاح / Al Falah 1 - No. 38", "CUS201", "", "9:40 am"]);
+  tabs.Schedule.push(["E1", "22/12/2026", "10:00 am", "4", "W1 , W2", "Confirmed", "الفلاح / Al Falah 1 - No. 38", "CUS201", "", "9:40 am", "2", "45", "410", "Unpaid", "50"]);
   await call({ action: "lookup_customer" }, from(DRIVER)); sends.length = 0;
   const tick = async () => (await call({ action: "driver_followup" })).ending || [];
   const C = "971521000201", up = (o) => call({ action: "update_booking", ...o }, from(C));
@@ -809,7 +809,7 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   assert.equal(sends[0].to, C); assert.match(sends[0].text.body, /1:40.*تحبون تزيدون وقت/);
   assert.deepEqual(await tick(), [], "asked once");
   let en = await up({ kind: "extend" }); assert.equal(en.error, "hours_required");
-  en = await up({ kind: "extend", hours: 1 }); assert.equal(en.ends_at, "2:40 pm"); assert.equal(en.driver_notified, "sent");
+  en = await up({ kind: "extend", hours: 1 }); assert.equal(en.ends_at, "2:40 pm"); assert.equal(en.driver_notified, "sent"); assert.equal(en.total_aed, 500);
   sends.length && assert.equal((await call({ action: "stay_silent", reason: "x" }, from(C))).ok, true);
   assert.equal(sends.at(-1).to, DRIVER); assert.match(sends.at(-1).text.body, /New finish time 2:40 pm/);
   // she is held for the longer time
