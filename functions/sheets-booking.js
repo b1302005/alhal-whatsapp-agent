@@ -62,6 +62,9 @@ function mapLink(m) {
   const raw = JSON.stringify(m);
   const la = raw.match(/"?latitude\\?"?\s*[:=]\s*\\?"?(-?\d+\.\d+)/i), lo = raw.match(/"?longitude\\?"?\s*[:=]\s*\\?"?(-?\d+\.\d+)/i);
   if (la && lo) return `https://maps.google.com/?q=${la[1]},${lo[1]}`;
+  // Kapso writes a pin as "Lat: 1.23, Long: 4.56" (seen 27/12: the pin did not reach the driver).
+  const pin = msgText(m).match(/\blat(?:itude)?\s*:\s*(-?\d+\.\d+)\s*,?\s*(?:long?|lng|longitude)\s*:\s*(-?\d+\.\d+)/i);
+  if (pin) return `https://maps.google.com/?q=${pin[1]},${pin[2]}`;
   const pair = msgKind(m) === "location" && msgText(m).match(/(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/);
   return pair ? `https://maps.google.com/?q=${pair[1]},${pair[2]}` : "";
 }

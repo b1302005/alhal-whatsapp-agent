@@ -568,6 +568,8 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
     const loc = [own("طرش الموقع", 1), cu("Https://maps.google.com/?q=24.5,54.57")];
     assert.equal(await gate(CUST, loc), "silent"); await gate(CUST, loc);
     assert.equal(sends.filter((x) => x.to === DRIVER && /24.5,54.57/.test(JSON.stringify(x))).length, 1);
+    await gate(CUST, [own("طرش الموقع", 1), cu("Lat: 1.2345, Long: 2.3456", 0, { message_type: "location" })]);
+    assert.equal(sends.filter((x) => x.to === DRIVER && /q=1.2345,2.3456/.test(JSON.stringify(x))).length, 1, "a pin the way Kapso writes it");
   }
 
   // a later day is confirmed directly in today mode, and waits in all mode
