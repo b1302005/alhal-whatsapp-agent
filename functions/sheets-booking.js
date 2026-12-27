@@ -258,7 +258,7 @@ async function lookupCustomer(body, env) {
   const phone = senderPhone(body);
   if (phone && phone === normPhone(cfg.DriverWhatsApp)) {
     await markSeen(env, phone);
-    return { ok: true, role: "driver" };
+    return { ok: true, role: "driver", next_step: "If his message has a picture with one or more names under it (Ashley included, she also cleans), call driver_update with event=arrived, worker and image_url BEFORE complete_task. Never skip it: the customer is waiting for that picture." };
   }
   const c = findCustomer(tabs.Customers, phone);
   const prices = loadPrices(tabs.Prices, c);

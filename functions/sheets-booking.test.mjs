@@ -306,7 +306,7 @@ assert.equal(sends.at(-1).template.components[0].parameters[0].text, "TEST Booki
   reset();
   assert.equal((await drv({ event: "finished" }, CUST)).error, "not_allowed");
   assert.equal((await drv({ event: "finished" }, "")).error, "not_allowed");
-  assert.deepEqual(await call({ action: "lookup_customer" }, from(DRIVER)), { ok: true, role: "driver" });
+  assert.equal((await call({ action: "lookup_customer" }, from(DRIVER))).role, "driver");
 
   // window: template before he writes, buttons with the code after, template again after 24h
   reset();
