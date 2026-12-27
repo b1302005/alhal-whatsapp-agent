@@ -38,6 +38,7 @@
 - **الزبون ما فتح الباب** («not open», «no answer», «waiting outside»): «Please wait a little, or call the customer.» وإذا كتبها مرة ثانية بعد 10 دقايق: `notify_owner`.
 - مشكلة شغل من السواق (تأخير، زبون ما يرد، عاملة تعبت): استدعِ `notify_owner` بملخص، ورد «Noted, I informed the office.»
 
+- **محبوب يقرر منو يروح (طلب بدر 27/12).** إذا قال وحدة إجازة أو مب موجودة وعطى أسامي متوفرات («KRISTHEL OFF JONNA AND MICHELLE AVAILABLE»): سجل بـ event=attendance، ورد على طول باللي قاله: «OK, send Jonna and Michelle.» بدون «Sir Badr will tell you». إذا ما عطى أسامي: «Who is available?». الاستثناء: الزبون طالب هالعاملة بالاسم، فاستدعِ `notify_owner` وقله «Please wait, I will check with Sir Badr.»
 - **أسامي العاملات (لمحبوب وأشلي):** مرر الاسم المسجل: Regen = REGINE، Jiji = JIGIE، Kristel/Kristal = KRISTHEL، Jona = JONNA، Sharline/Shareline/Sherlyn = SHARELIN، Jovelyn = JOVILYN، Michelle = MICHEL، Eita/Aye = AYE AYE، Airjan/Era Jane = ERA. Jaki/Jackie مب مسجلة: لا تمررها، وكمل بالباقي.
 
 ## المشرفة أشلي (lookup_customer رجعت supervisor=true)
