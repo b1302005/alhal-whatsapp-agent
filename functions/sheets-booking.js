@@ -276,7 +276,9 @@ async function lookupCustomer(body, env) {
   const waiting = bookings.find((b) => !b.arrived && b.driver_left);
   const drops = [...Object.values(came), ...records(tabs.Schedule).filter((r) => parseDate(r.BookingDate) === dayOf(now)).map((r) => dayOf(now) + sheetTime(r.WorkStart))].filter((t) => dayOf(t) === dayOf(now) && t <= now);
   if (waiting && drops.length) waiting.driver_last_drop = fmtTime(Math.max(...drops));
-  return { ok: true, ...testDriver, ...customer, ...(bookings.length ? { upcoming_bookings: bookings } : {}), ...(bills.length ? { unpaid_bookings: bills } : {}), prices: prices.rules, payment_accounts: paymentAccounts(cfg) };
+  return { ok: true, ...testDriver, ...customer, ...(bookings.length ? { upcoming_bookings: bookings } : {}), ...(bills.length ? { unpaid_bookings: bills } : {}), prices: prices.rules, payment_accounts: paymentAccounts(cfg),
+    // The model once ended the chat on "hello, do you have maids by the hour?" without a word.
+    ...(testDriver.supervisor ? {} : { next_step: "This person is waiting for an answer. Write him a reply before complete_task. Silence is allowed only if the owner himself wrote to him in the last 15 minutes, if his message is just a reaction or thanks after a finished matter, or if he is not a customer." }) };
 }
 
 // ---------- Prices ----------

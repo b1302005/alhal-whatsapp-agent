@@ -76,7 +76,12 @@ globalThis.fetch = async (url, init = {}) => {
 const mod = new Function(`${src}; return { handler, computeTotal, loadPrices, checkPrice, normPhone, parseTime, parseDateTime, fmtTime, fmtDate, colName };`)();
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const env = { KAPSO_API_KEY: "k", GOOGLE_SA_JSON: JSON.stringify({ client_email: "x@y.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) }) };
-const call = async (input, extra = {}) => (await mod.handler(new Request("https://x", { method: "POST", body: JSON.stringify({ input, ...extra }) }), env)).json();
+let hint; // lookup_customer's reminder to answer: checked on its own, left out of the exact comparisons
+const call = async (input, extra = {}) => {
+  const out = await (await mod.handler(new Request("https://x", { method: "POST", body: JSON.stringify({ input, ...extra }) }), env)).json();
+  if (input.action === "lookup_customer") { hint = out.next_step; delete out.next_step; }
+  return out;
+};
 const from = (phone) => ({ execution_context: { context: { phone_number: phone } } });
 const appends = () => calls.filter((c) => c.url.includes(":append"));
 const lastRow = () => Object.fromEntries(BB_HEADER.map((h, i) => [h, tabs.BotBookings.at(-1)[i]]));
@@ -156,6 +161,7 @@ assert.equal((await call(booking({ hourly_price: 20 }), from("971521000000"))).e
 assert.equal((await call(booking({ date: "2026-1-2", hours: 0 }), from("971521000000"))).details.length, 2);
 assert.equal(appends().length, 0);
 
+await call({ action: "lookup_customer" }, from("971520000999")); assert.match(hint, /Write him a reply before complete_task/);
 // ---- save: confirmed, worker assigned (usual worker first), unpaid, discount noted, driver waits for the nightly run
 let r = await call(booking({ price_area: "Bani Yas", hourly_price: 40, hours: 2, with_tools: true, address: "فلة 3", location_link: "https://maps.google.com/?q=1,2" }), from("971555542215"));
 assert.deepEqual(r, { ok: true, status: "Confirmed", total_aed: 40 * 2 + 30 + 50, delivery_aed: 30, tools_aed: 50, assigned_workers: ["CARA"], payment_accounts: { BankMaryahIBAN: "AE29", BankADIBAccount: "2592" }, driver: "scheduled", owner_copy: "sent", next_step: r.next_step });
