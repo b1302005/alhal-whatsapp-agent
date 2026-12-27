@@ -212,15 +212,21 @@ function findCustomer(rows, phone) {
 
 // The sender's own bookings from today on: the bot's (BotBookings, by phone) and the owner's (Schedule, by CustomerID).
 // The owner's row wins when both hold the same day and time, since he may have changed it.
+// The customer did not fix the hours ("5 or 6", "not sure", or never said): the job is open until he says finished.
+// Hours still holds 4 then, only to keep the worker busy in the availability check.
+const openHours = (r) => /الساعات (مفتوحة|ما تحددت)|open (hours|time)/i.test(r.Notes || "");
+
 function ownBookings(tabs, phone, customer, now, came = {}, ends = {}) {
   const names = new Map(records(tabs.Workers || []).map((w) => [w.WorkerID.toUpperCase(), w.ShortName]));
   const list = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => names.get(x.toUpperCase()) || x);
   // When the driver sets off: the time in the owner's sheet, else 45 minutes before the booking.
   const leaves = (r, start) => { const t = sheetTime(r.DepartureTime); return isNaN(t) ? start - 45 : parseDate(r.BookingDate) + t; };
-  const row = (r, workers, count, status) => ({ start: parseDate(r.BookingDate) + parseTime(r.BookingTime), leaves: leaves(r, parseDate(r.BookingDate) + parseTime(r.BookingTime)), hours: Number(r.Hours) || 0, workers: list(workers), count: Number(count) || 0, area: r.Area, status, arrivedAt: parseDate(r.BookingDate) + sheetTime(r.WorkStart) });
+  const row = (r, workers, count, status) => ({ start: parseDate(r.BookingDate) + parseTime(r.BookingTime), leaves: leaves(r, parseDate(r.BookingDate) + parseTime(r.BookingTime)), hours: openHours(r) ? 0 : Number(r.Hours) || 0, workers: list(workers), count: Number(count) || 0, area: r.Area, status, arrivedAt: parseDate(r.BookingDate) + sheetTime(r.WorkStart) });
   const id = customer && customer.CustomerID;
   const owner = records(tabs.Schedule || []).filter((r) => id && r.CustomerID === id && !cancelled(r.BookingStatus)).map((r) => row(r, r.WorkerIDs, 0, r.BookingStatus || "Confirmed"));
   const bot = mine(tabs.BotBookings || [], phone).map((r) => row(r, r.AssignedWorker, r.WorkersCount, r.Status));
+  // The owner's sheet may carry the 4 placeholder hours of an open booking.
+  for (const o of owner) if (bot.some((b) => b.start === o.start && !b.hours)) o.hours = 0;
   return [...owner, ...bot.filter((b) => !owner.some((o) => o.start === b.start))]
     .map((b) => {
       const key = `${phone}@${b.start}`;
@@ -629,7 +635,7 @@ async function saveBooking(input, body, env) {
   return {
     ok: true,
     status: "Confirmed",
-    total_aed: total,
+    ...(openHours(values) ? { hours: "open" } : { total_aed: total }),
     delivery_aed: delivery,
     tools_aed: b.withTools ? prices.toolsFee : 0,
     assigned_workers: p.assigned,
@@ -637,7 +643,7 @@ async function saveBooking(input, body, env) {
     driver,
     owner_copy: owner,
     // Without this the model sometimes ended the chat right after saving and the customer never heard that he is booked.
-    next_step: "The customer has NOT been told yet. Write him the confirmation message now. Call complete_task only together with it or after it.",
+    next_step: "The customer has NOT been told yet. Write him the confirmation message now. Call complete_task only together with it or after it." + (openHours(values) ? " Hours are open: say the bill comes after the work, give no number of hours and no total." : ""),
   };
 }
 
@@ -742,7 +748,7 @@ function driverParams(v) {
     v.AssignedWorker,
     [v.Area, v.HouseNumber && `house ${v.HouseNumber}`].filter(Boolean).join(", "),
     v.LocationLink,
-    String(v.Hours),
+    openHours(v) ? "Open time" : String(v.Hours),
     `${v.HourlyPrice} AED`,
     v.Tools,
     v.CustomerPhone ? `+${normPhone(v.CustomerPhone)}` : "",

@@ -776,6 +776,19 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   past(21, "Completed", "400", "Unpaid"); past(20, "Confirmed", "320", "Unpaid"); past(19, "Completed", "160", "Paid"); past(21, "Completed", "999", "Unpaid", "CUS002"); past(23, "Confirmed", "200", "Unpaid"); past(18, "Completed", "777", "Unpaid");
   assert.deepEqual((await call({ action: "lookup_customer" }, from("971521000159"))).unpaid_bookings, [{ date: "21/12/2026", bill_ready: true, workers_count: 2, hours: 5, hourly_price: 40, total_aed: 400 }, { date: "20/12/2026", bill_ready: false }]);
 
+  // hours not agreed: no total, the driver reads "Open time", the end question is never sent, even if the owner's sheet carries 4 hours
+  start("off"); now = NOW(22, 9, 0);
+  tabs.Customers.push(H.map((h) => ({ CustomerID: "CUS301", Phone: "971521000301" }[h] || "")));
+  await call({ action: "lookup_customer" }, from(DRIVER)); sends.length = 0;
+  const O = "971521000301", op = await call(booking({ date: "2026-12-22", time: "10:00", hours: 4, notes: "الساعات مفتوحة، قال 5 أو 6" }), from(O));
+  assert.equal(op.ok, true); assert.equal(op.hours, "open"); assert.equal(op.total_aed, undefined); assert.match(op.next_step, /no total/);
+  assert.ok(sends.some((x) => x.to === DRIVER && /Hours: Open time/.test(JSON.stringify(x))), "driver told open time");
+  tabs.Schedule.push(["O1", "22/12/2026", "10:00 am", "4", "W1", "Confirmed", "MBZ", "CUS301", "", "10:00 am"]);
+  assert.equal((await call({ action: "lookup_customer" }, from(O))).upcoming_bookings[0].hours, "open");
+  now = NOW(22, 13, 40); assert.deepEqual((await call({ action: "driver_followup" })).ending || [], []);
+  now = NOW(22, 15, 30); sends.length = 0;
+  assert.equal((await call({ action: "update_booking", kind: "finish", now: true }, from(O))).status, "finish"); assert.match(sends.at(-1).text.body, /pick up NOW/);
+
   // 20 minutes before the end: the customer is asked, then the driver is told
   start("off"); now = NOW(22, 13, 0);
   tabs.Customers.push(H.map((h) => ({ CustomerID: "CUS201", Phone: "971521000201", LocationLink: "https://maps.app.goo.gl/q" }[h] || "")));
