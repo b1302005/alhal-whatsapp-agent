@@ -30,12 +30,13 @@ const freshTabs = () => ({
   Workers: [["WorkerID", "ShortName"], ["W1", "ANA"], ["W2", "BEA"], ["W3", "CARA"]],
   Availability: [["WorkerID", "ShortName", "WhatsApp", "Available", "Until"], ["W1", "ANA", "971500000001", "TRUE"], ["W2", "BEA", "971500000002", "TRUE"], ["", "", "", "FALSE"]],
   Leave: [["WorkerID", "StartDate", "EndDate", "Status"]],
-  Schedule: [["BookingID", "BookingDate", "BookingTime", "Hours", "WorkerIDs", "BookingStatus", "Area", "CustomerID", "DepartureTime"]],
+  Schedule: [["BookingID", "BookingDate", "BookingTime", "Hours", "WorkerIDs", "BookingStatus", "Area", "CustomerID", "DepartureTime", "WorkStart"]],
   BotBookings: [BB_HEADER],
 });
 let tabs = freshTabs();
 let sendOk = { template: true, text: true };
 const missingTemplates = new Set();
+let photoType = "image/jpeg";
 const calls = [];
 const sends = [];
 const NOW = (d, hh, mm = 0) => Date.UTC(2026, 11, d, hh - 4, mm); // Dubai wall time -> epoch ms
@@ -47,10 +48,12 @@ globalThis.fetch = async (url, init = {}) => {
   const ok = (data, status = 200) => ({ ok: status < 300, status, json: async () => data });
   if (url.startsWith("https://oauth2.googleapis.com/token")) return ok({ access_token: "tok", expires_in: 3600 });
   if (url.startsWith("https://api.kapso.ai/meta/whatsapp/")) {
+    if (url.endsWith("/media")) return ok({ id: "MEDIA1" });
     const msg = JSON.parse(init.body);
     sends.push(msg);
     return ok({}, sendOk[msg.type] === false || (msg.template && missingTemplates.has(msg.template.name)) ? 400 : 200);
   }
+  if (url.startsWith("https://app.kapso.ai/")) return { ok: true, status: 200, headers: new Headers({ "content-type": photoType }), arrayBuffer: async () => new ArrayBuffer(8) };
   if (!url.includes("1YLiCNiF7hwv8Vf-f35NsTdupnTQx_4bRUdmy65rojSc")) throw new Error("wrong sheet " + url);
   if (url.includes("/values:batchGet?")) {
     const names = [...new URL(url).searchParams.getAll("ranges")];
@@ -729,6 +732,41 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   assert.equal((await call(again, from("971521000020"))).error, "already_booked");
   assert.equal((await call({ ...again, extra_booking: true }, from("971521000020"))).ok, true);
   assert.equal((await call({ action: "lookup_customer" }, from("971521000020"))).upcoming_bookings.length, 2);
+
+  // the driver's arrival photo goes to the right customer, once
+  start("off");
+  for (const [id, ph] of [["CUS101", "971521000101"], ["CUS102", "971521000102"], ["CUS103", "971521000103"]]) tabs.Customers.push(H.map((h) => ({ CustomerID: id, Phone: ph, HouseNumber: id.slice(-2) }[h] || "")));
+  now = NOW(22, 9, 45);
+  tabs.Schedule.push(["A1", "22/12/2026", "10:00 am", "4", "W1 , W2", "Confirmed", "MBZ Zone 35 No. 12", "CUS101", "", ""], ["A2", "22/12/2026", "10:00 am", "", "W3", "Confirmed", "Al Shawamekh Villa 22", "CUS102", "", ""], ["A3", "22/12/2026", "4:00 pm", "4", "W1", "Confirmed", "Al Falah", "CUS103", "", ""]);
+  const pic = "https://app.kapso.ai/rails/active_storage/blobs/redirect/x/house.jpg";
+  const arr = (o, ph = DRIVER) => call({ action: "driver_update", event: "arrived", image_url: pic, ...o }, from(ph));
+  assert.equal((await arr({ worker: "ANA, BEA" }, "971521000102")).error, "not_allowed", "only the driver");
+  assert.equal((await arr({ worker: "ANA", image_url: "https://evil.example/kapso.ai/x.jpg" })).error, "invalid_input");
+  sends.length = 0;
+  await call({ action: "lookup_customer" }, from("971521000101"));
+  let ar = await arr({ worker: "ana, bea" });
+  assert.equal(ar.sent_to_customer, true); assert.equal(ar.owner_notified, undefined);
+  assert.deepEqual(sends.map((x) => [x.to, x.type, x.image]), [["971521000101", "image", { id: "MEDIA1", caption: "Ana, Bea" }]]);
+  assert.equal((await arr({ worker: "ANA, BEA" })).already_sent, true, "not twice");
+  assert.equal(sends.length, 1);
+  assert.equal((await call({ action: "lookup_customer" }, from("971521000101"))).upcoming_bookings[0].arrived, true);
+  const wait = (await call({ action: "lookup_customer" }, from("971521000102"))).upcoming_bookings[0];
+  assert.equal(wait.driver_last_drop, "9:45 am"); assert.ok(!JSON.stringify(wait).includes("Zone 35"), "never another customer's place");
+  kv.delete("seen:971521000102");
+  // no names, unknown names: nothing sent until he says which house
+  assert.equal((await arr({})).error, "no_open_booking");
+  assert.equal((await arr({ worker: "JACKIE" })).open_bookings.length, 1);
+  assert.equal(sends.length, 1);
+  // someone else went: the place decides; the customer has not written lately, so the owner is told
+  ar = await arr({ worker: "JACKIE", place: "shawamekh" });
+  assert.equal(ar.sent_to_customer, true); assert.ok(ar.owner_notified);
+  assert.deepEqual(sends[1], { ...sends[1], to: "971521000102", image: { id: "MEDIA1", caption: "Jackie" } });
+  // the sheet already has the arrival time (the owner forwarded it himself)
+  start("off"); now = NOW(22, 9, 45);
+  tabs.Customers.push(H.map((h) => ({ CustomerID: "CUS101", Phone: "971521000101" }[h] || "")));
+  tabs.Schedule.push(["A1", "22/12/2026", "10:00 am", "4", "W1", "Confirmed", "MBZ", "CUS101", "", "0.4006944444"]);
+  assert.equal((await arr({ worker: "ANA" })).already_sent, true);
+  assert.equal(sends.length, 0);
 
   // discounts switched off in the sheet
   const off = mod.loadPrices(PRICES.map((x) => (x[0] === "Discounts" ? ["Discounts", x[1], "none", ""] : x)));

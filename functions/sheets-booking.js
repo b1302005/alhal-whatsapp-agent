@@ -158,6 +158,8 @@ function parseTime(s) { // "9:00 am", "12:00 pm", "13:00", "8:00:00" -> minutes 
   if (ap === "a" && h === 12) h = 0;
   return h * 60 + +m[2];
 }
+// A time cell copied by formula can arrive as a fraction of the day.
+const sheetTime = (v) => (/^0?\.\d+$/.test(String(v || "")) ? Math.round(Number(v) * DAY) : parseTime(v));
 function parseDateTime(s) { // a date alone means the end of that day
   const str = String(s || "").trim();
   const rest = str.replace(/^\S+\s*/, "");
@@ -213,9 +215,8 @@ function ownBookings(tabs, phone, customer, now) {
   const names = new Map(records(tabs.Workers || []).map((w) => [w.WorkerID.toUpperCase(), w.ShortName]));
   const list = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => names.get(x.toUpperCase()) || x);
   // When the driver sets off: the time in the owner's sheet, else 45 minutes before the booking.
-  const leaves = (r, start) => { const v = String(r.DepartureTime || ""), t = /^0?\.\d+$/.test(v) ? Math.round(Number(v) * DAY) : parseTime(v); // the sheet may show it as a fraction of the day
-    return isNaN(t) ? start - 45 : parseDate(r.BookingDate) + t; };
-  const row = (r, workers, count, status) => ({ start: parseDate(r.BookingDate) + parseTime(r.BookingTime), leaves: leaves(r, parseDate(r.BookingDate) + parseTime(r.BookingTime)), hours: Number(r.Hours) || 0, workers: list(workers), count: Number(count) || 0, area: r.Area, status });
+  const leaves = (r, start) => { const t = sheetTime(r.DepartureTime); return isNaN(t) ? start - 45 : parseDate(r.BookingDate) + t; };
+  const row = (r, workers, count, status) => ({ start: parseDate(r.BookingDate) + parseTime(r.BookingTime), leaves: leaves(r, parseDate(r.BookingDate) + parseTime(r.BookingTime)), hours: Number(r.Hours) || 0, workers: list(workers), count: Number(count) || 0, area: r.Area, status, arrived: !isNaN(sheetTime(r.WorkStart)) });
   const id = customer && customer.CustomerID;
   const owner = records(tabs.Schedule || []).filter((r) => id && r.CustomerID === id && !cancelled(r.BookingStatus)).map((r) => row(r, r.WorkerIDs, 0, r.BookingStatus || "Confirmed"));
   const bot = mine(tabs.BotBookings || [], phone).map((r) => row(r, r.AssignedWorker, r.WorkersCount, r.Status));
@@ -224,7 +225,7 @@ function ownBookings(tabs, phone, customer, now) {
     .filter((b) => !isNaN(b.start) && (b.hours ? b.start + b.hours * 60 : dayOf(b.start) + DAY) >= now && !/complete/i.test(b.status))
     .sort((a, b) => a.start - b.start);
 }
-const showBooking = (b) => ({ driver_leaves: fmtTime(b.leaves), driver_left: nowMin() >= b.leaves, when: fmtDateTime(b.start), hours: b.hours || "open", workers: b.workers, workers_count: b.workers.length || b.count || undefined, area: b.area, status: b.status });
+const showBooking = (b) => ({ ...(b.arrived ? { arrived: true } : {}), driver_leaves: fmtTime(b.leaves), driver_left: nowMin() >= b.leaves, when: fmtDateTime(b.start), hours: b.hours || "open", workers: b.workers, workers_count: b.workers.length || b.count || undefined, area: b.area, status: b.status });
 
 async function lookupCustomer(body, env) {
   const token = await googleToken(env.GOOGLE_SA_JSON);
@@ -242,7 +243,14 @@ async function lookupCustomer(body, env) {
     ? { found: true, customer_name: c.FullName, address: c.Address, house_number: c.HouseNumber, location_link: c.LocationLink, bot_note: c.BotNote || "" }
     : { found: false };
   const testDriver = phone && phone === normPhone(cfg.TestDriverWhatsApp) ? { test_driver: true } : phone && phone === normPhone(cfg.SupervisorWhatsApp) ? { supervisor: true } : {};
-  const bookings = ownBookings(tabs, phone, c, nowMin()).map(showBooking);
+  const now = nowMin();
+  const came = await arrivals(env);
+  const bookings = ownBookings(tabs, phone, c, now).map((b) => showBooking({ ...b, arrived: b.arrived || !!came[`${phone}@${b.start}`] }));
+  if (phone) await markSeen(env, phone);
+  // Where the driver has got to today, for a customer still waiting. Only the time: never another customer's place.
+  const waiting = bookings.find((b) => !b.arrived && b.driver_left);
+  const drops = [...Object.values(came), ...records(tabs.Schedule).filter((r) => parseDate(r.BookingDate) === dayOf(now)).map((r) => dayOf(now) + sheetTime(r.WorkStart))].filter((t) => dayOf(t) === dayOf(now) && t <= now);
+  if (waiting && drops.length) waiting.driver_last_drop = fmtTime(Math.max(...drops));
   return { ok: true, ...testDriver, ...customer, ...(bookings.length ? { upcoming_bookings: bookings } : {}), prices: prices.rules, payment_accounts: paymentAccounts(cfg) };
 }
 
@@ -1119,10 +1127,11 @@ async function driverUpdate(input, body, env) {
   const supervisor = !!phone && phone === normPhone(cfg.SupervisorWhatsApp) && input.event === "attendance";
   if (!phone || (!test && !supervisor && phone !== normPhone(cfg.DriverWhatsApp))) return { ok: false, error: "not_allowed" };
   await markSeen(env, phone);
+  if (input.event === "arrived") return test ? { ok: false, error: "not_allowed" } : arrivedPhoto(input, env, cfg, token);
   if (["yes", "no", "eta", "car"].includes(input.event)) return answerAsk(input, env, cfg, test, workerIndex(tabs));
   if (input.event === "attendance") return recordAttendance(input, env, tabs, cfg, test);
   if (["accepted", "not_available"].includes(input.event)) return answerRequest(input, env, token, tabs, cfg, test);
-  if (!["dropped_off", "finished", "extended"].includes(input.event)) return { ok: false, error: "invalid_input", details: ["event must be dropped_off, finished, extended, accepted, not_available, yes, no, eta, car or attendance"] };
+  if (!["dropped_off", "finished", "extended"].includes(input.event)) return { ok: false, error: "invalid_input", details: ["event must be dropped_off, finished, extended, accepted, not_available, yes, no, eta, car, attendance or arrived"] };
   const header = tabs.BotBookings[0] || [];
   if (DRIVER_COLS.some((c) => !header.includes(c))) return { ok: false, error: "tracking_off" }; // columns not added yet
 
@@ -1176,6 +1185,75 @@ async function driverUpdate(input, body, env) {
   const conflicts = nextConflicts(tabs, idx, r, unfinished(r), newEnd);
   const owner = conflicts.length ? await alertDriver(env, cfg, r, "Extension conflict", `Extended ${hours}h to ${fmtTime(newEnd)}. Next booking: ${conflicts.join("; ")}`) : undefined;
   return { ok: true, event: "extended", code: refOf(r), new_end: fmtTime(newEnd), conflict: conflicts.length > 0, owner_notified: owner };
+}
+
+// ---------- Arrival photo: driver -> customer ----------
+
+// { "<customer phone>@<booking start>": minute it was sent }
+async function arrivals(env) {
+  try { return JSON.parse((await env.KV.get("arrived")) || "{}"); } catch { return {}; }
+}
+
+// Uploads the picture first: with a plain link Meta accepts the message and may fail to fetch it later, unseen.
+async function sendPhoto(env, to, url, caption) {
+  if (!env.KAPSO_API_KEY || !to) return "not_configured";
+  try {
+    const pic = await fetch(url);
+    const type = (pic.headers.get("content-type") || "").split(";")[0];
+    if (!pic.ok || !/^image\/(jpeg|png|webp)$/.test(type)) return "failed_photo";
+    const form = new FormData();
+    form.append("messaging_product", "whatsapp");
+    form.append("type", type);
+    form.append("file", new Blob([await pic.arrayBuffer()], { type }), `house.${type.split("/")[1]}`);
+    const up = await fetch(`https://api.kapso.ai/meta/whatsapp/v24.0/${BOT_PHONE_ID}/media`, { method: "POST", headers: { "X-API-Key": env.KAPSO_API_KEY }, body: form });
+    const id = up.ok ? (await up.json()).id : null;
+    const res = await waPost(env, to, { type: "image", image: { ...(id ? { id } : { link: url }), caption } });
+    return res.ok ? "sent" : `failed_${res.status}`;
+  } catch {
+    return "failed";
+  }
+}
+
+// The driver's photo of the house with the ladies' names goes to the customer whose booking it is, once.
+// The booking is found by the names (or the place he wrote) among today's bookings around now; when unsure, nothing is sent.
+async function arrivedPhoto(input, env, cfg, token) {
+  const url = String(input.image_url || "").trim();
+  if (!/^https:\/\/([a-z0-9-]+\.)*kapso\.ai\//i.test(url)) return { ok: false, error: "invalid_input", details: ["image_url must be the link of the photo he sent"] };
+  const tabs = await readTabs(token, ["Customers", "Workers", "Schedule", "BotBookings"]);
+  const idx = workerIndex(tabs);
+  const now = nowMin();
+  const said = tokens(input.worker);
+  const known = said.map((n) => idx.find(n)).filter(Boolean).map((w) => w.ShortName);
+  const place = norm(input.place);
+  const came = await arrivals(env);
+  const people = new Map();
+  const ids = new Set(records(tabs.Schedule).map((r) => r.CustomerID).filter(Boolean));
+  for (const c of records(tabs.Customers)) if (ids.has(c.CustomerID) && normPhone(c.WhatsApp || c.Phone)) people.set(normPhone(c.WhatsApp || c.Phone), c);
+  for (const b of records(tabs.BotBookings)) { const p = normPhone(b.CustomerPhone); if (p && !people.has(p) && !testRow(b) && !pendingRow(b)) people.set(p, null); }
+  const day = [];
+  for (const [phone, c] of people) for (const b of ownBookings(tabs, phone, c, now)) {
+    if (/pending|test/i.test(b.status) || dayOf(b.start) !== dayOf(now) || b.start < now - 180 || b.start > now + 120) continue;
+    day.push({ ...b, phone, house: (c && c.HouseNumber) || "", arrived: b.arrived || !!came[`${phone}@${b.start}`], hit: b.workers.filter((w) => known.includes(w)).length });
+  }
+  const show = (l) => l.map((b) => ({ workers: b.workers, area: b.area, start: fmtTime(b.start) }));
+  const inPlace = (b) => place && (norm(b.area).includes(place) || norm(b.house) === place);
+  let match = place ? day.filter(inPlace) : [];
+  if (match.length !== 1) {
+    const pool = match.length ? match : day;
+    const best = Math.max(0, ...pool.map((b) => b.hit));
+    match = best ? pool.filter((b) => b.hit === best) : [];
+  }
+  if (match.length !== 1) return { ok: false, error: match.length ? "multiple_bookings" : "no_open_booking", open_bookings: show(day.filter((b) => !b.arrived)) };
+  const b = match[0];
+  if (b.arrived) return { ok: true, event: "arrived", already_sent: true };
+  const names = said.length ? said.map((n) => (idx.find(n) || { ShortName: n }).ShortName) : b.workers;
+  const caption = names.map((n) => n.toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase())).join(", ");
+  const sent = await sendPhoto(env, b.phone, url, clean(caption, 200));
+  if (sent === "sent") await kvPut(env, "arrived", JSON.stringify({ ...Object.fromEntries(Object.entries(came).filter(([, at]) => now - at < DAY)), [`${b.phone}@${b.start}`]: now }), 2 * 86400);
+  // WhatsApp drops it silently if the customer has not written for 24 hours, so the owner is told when that may be the case.
+  const sure = sent === "sent" && (await inWindow(env, b.phone));
+  const owner = sure ? undefined : await notifyOwner(env, cfg, sent === "sent" ? "Arrival photo sent, please check it reached the customer" : "Arrival photo NOT sent, please forward it", `+${b.phone}`, `${fmtDateTime(b.start)} - ${b.area}`, `Ladies: ${caption}`);
+  return sent === "sent" ? { ok: true, event: "arrived", sent_to_customer: true, workers: names, area: b.area, owner_notified: owner } : { ok: false, error: "photo_not_sent", owner_notified: owner };
 }
 
 // Scheduler, every 5 minutes: ask the driver 15 minutes after the end, alert the owner 15 minutes after asking.

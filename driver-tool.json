@@ -1,6 +1,6 @@
 {
   "name": "driver_update",
-  "description": "Driver only. Records what the driver reports: dropped off, finished, extended; his answer to a booking request (accepted, not_available); his answer to a question (yes, no, eta); or who is in the car (car). Works only when the message comes from the driver's number; attendance also from the supervisor (Ashley). attendance: who is working, off, absent or half day today, or any later change.",
+  "description": "Driver only. Records what the driver reports: dropped off, finished, extended; his answer to a booking request (accepted, not_available); his answer to a question (yes, no, eta); or who is in the car (car). Works only when the message comes from the driver's number; attendance also from the supervisor (Ashley). attendance: who is working, off, absent or half day today, or any later change. arrived: he sent a photo of the house with the names of the ladies he dropped there; it is forwarded to that customer.",
   "function_id": "d4cef160-7891-49c2-aebc-9272396f2f4d",
   "input_schema": {
     "type": "object",
@@ -23,7 +23,8 @@
           "no",
           "eta",
           "car",
-          "attendance"
+          "attendance",
+          "arrived"
         ]
       },
       "code": {
@@ -57,6 +58,14 @@
       "half_day": {
         "type": "string",
         "description": "attendance only: names working half day with the time they stop, e.g. REGINE 13:00, SHEENA 12:00."
+      },
+      "image_url": {
+        "type": "string",
+        "description": "arrived only: the full https link of the house photo he sent."
+      },
+      "place": {
+        "type": "string",
+        "description": "arrived only: area or house number he wrote, in English as in the booking (e.g. Al Falah, 22). Omit if he wrote none."
       }
     },
     "required": [
