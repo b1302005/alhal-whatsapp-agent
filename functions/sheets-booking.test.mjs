@@ -556,7 +556,7 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
     assert.equal(await gate(G, [cu("متى"), own("الساعه ٣", 1), cu("تمام")].map((m, i) => ({ ...m, created_at: iso(3 - i) }))), "silent");
     assert.equal(await gate(G, [cu("وين هم")]), "silent", "next conversation, the owner still holds it");
     kv.clear();
-    assert.equal(await gate(G, [own("الساعه ٣", 90), cu("تبي شغالة باجر")]), "reply", "an hour later the bot is back");
+    assert.equal(await gate(G, [own("الساعه ٣", 800), cu("تبي شغالة باجر")]), "reply", "half a day later the bot is back");
     assert.equal(await gate(G, [own("هلا", 5), bot("تحبون تزيدون وقت؟", 2), cu("تمام")]), "reply", "the bot asked after him");
     assert.equal(await gate(G, [bot("280", 2), cu("مشكور")]), "silent");
     assert.equal(await gate(G, [cu("مشكور"), cu("كم الحساب")]), "reply");
@@ -570,6 +570,12 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
     assert.equal(sends.filter((x) => x.to === DRIVER && /24.5,54.57/.test(JSON.stringify(x))).length, 1);
     await gate(CUST, [own("طرش الموقع", 1), cu("Lat: 1.2345, Long: 2.3456", 0, { message_type: "location" })]);
     assert.equal(sends.filter((x) => x.to === DRIVER && /q=1.2345,2.3456/.test(JSON.stringify(x))).length, 1, "a pin the way Kapso writes it");
+    // workers and suppliers: nothing at all; the supervisor only while the morning question is on
+    start("off"); set("NoReply", "971520000001, 971520000002"); const SUP = tabs.Settings.find((r) => r[0] === "SupervisorWhatsApp")[1];
+    assert.equal(await gate("971520000002", [cu("hello sir")]), "silent");
+    assert.equal(await gate(SUP, [cu("report")]), "silent");
+    set("MorningAsk", "08:00");
+    assert.equal(await gate(SUP, [cu("all working")]), "reply");
     // BotOff: the owner answers this customer himself; the driver is still told
     kv.clear(); start("today"); set("BotOff", `971520000000، ${CUST}`);
     assert.equal(await gate(CUST, [cu("متى توصلون؟")]), "silent");

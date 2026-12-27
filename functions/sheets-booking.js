@@ -49,7 +49,7 @@ let cachedToken = null; // { token, exp }
 // ---------- Gate: does the agent run at all for this message? ----------
 // Owner's order (27/12): once he has answered a customer himself, the bot neither speaks nor changes anything. The model kept
 // writing its reasons to the customer, so this is decided here and not by the model. Any error lets the agent run.
-const OWNER_HOLD = 60; // minutes after the owner's own message
+const OWNER_HOLD = 720; // minutes after the owner's own message (his order, 27/12: once he has answered or confirmed, the bot only reads)
 const THANKS = /^[\s.!،,~❤♥️💕🌹👍🏻🏼🏽🏾🏿🙏👌]*(مشكور\S*|شكرا\S*|شكراً|تسلم\S*|يعطيك العافيه|يعطيك العافية|thanks?( you)?|thank u|thx)?[\s.!،,❤♥️💕🌹👍🏻🏼🏽🏾🏿🙏👌]*$/i;
 const msgAt = (m) => { const v = m.created_at || m.timestamp || (m.kapso && m.kapso.created_at); const t = /^\d{9,11}$/.test(String(v)) ? Number(v) * 1000 : Date.parse(v); return isNaN(t) ? 0 : t; };
 const msgOf = (m, k) => m[k] !== undefined ? m[k] : m.kapso && m.kapso[k];
@@ -70,7 +70,8 @@ function mapLink(m) {
 }
 
 // Settings BotOff: customers the owner answers himself (his order, 27/12). Nothing automatic is sent to them; the driver still gets his jobs.
-const botOff = (cfg, phone) => String(cfg.BotOff || "").split(/[,،;\s]+/).filter(Boolean).map(normPhone).includes(normPhone(phone));
+const listed = (list, phone) => String(list || "").split(/[,،;\s]+/).filter(Boolean).map(normPhone).includes(normPhone(phone));
+const botOff = (cfg, phone) => listed(cfg.BotOff, phone);
 let offCfg = {}; // the settings read by this request, for the senders below
 
 async function gate(body, env) {
@@ -82,6 +83,8 @@ async function gate(body, env) {
     const token = await googleToken(env.GOOGLE_SA_JSON);
     const tabs = await readTabs(token, BOOKING_TABS);
     const cfg = settingsOf(tabs.Settings);
+    // Workers get nothing, only the driver does (his order, 27/12). The supervisor is heard only while the morning question is on.
+    if (listed(cfg.NoReply, phone) || (phone === normPhone(cfg.SupervisorWhatsApp) && !String(cfg.MorningAsk || "").trim())) return go("silent", "not a customer");
     if ([cfg.DriverWhatsApp, cfg.SupervisorWhatsApp, cfg.TestDriverWhatsApp].map(normPhone).includes(phone)) return go("reply", "staff");
     if (botOff(cfg, phone)) return go("silent", "owner answers this customer himself");
     const out = (m) => /outbound/i.test(msgOf(m, "direction") || "");
@@ -108,9 +111,9 @@ async function passLocation(env, cfg, tabs, phone, link) {
   const now = nowMin();
   const c = findCustomer(tabs.Customers, phone);
   if (c && c.LocationLink === link) return "known";
-  const b = ownBookings(tabs, phone, c, now, await arrivals(env), await loadEnds(env)).find((x) => !x.arrived && dayOf(x.start) === dayOf(now));
+  const b = ownBookings(tabs, phone, c, now, await arrivals(env), await loadEnds(env)).find((x) => !x.arrived && (dayOf(x.start) === dayOf(now) || (dayOf(x.start) === dayOf(now) + DAY && now % DAY >= dayBeforeTime(cfg))));
   if (!b || (await kvGet(env, `loc:${phone}`)) === link) return "none";
-  const res = await tellDriver(env, cfg, `Location for ${fmtTime(b.start)}, ${jobText(b)}:\n${link}\nCustomer: +${phone}`);
+  const res = await tellDriver(env, cfg, `Location for ${dayOf(b.start) === dayOf(now) ? fmtTime(b.start) : fmtDateTime(b.start)}, ${jobText(b)}:\n${link}\nCustomer: +${phone}`);
   if (/sent/.test(String(res))) await kvPut(env, `loc:${phone}`, link, 86400);
   return res;
 }
@@ -353,7 +356,7 @@ async function lookupCustomer(body, env) {
   if (waiting && drops.length) waiting.driver_last_drop = fmtTime(Math.max(...drops));
   return { ok: true, ...testDriver, ...customer, ...(bookings.length ? { upcoming_bookings: bookings } : {}), ...(bills.length ? { unpaid_bookings: bills } : {}), prices: prices.rules, payment_accounts: paymentAccounts(cfg),
     // The model once ended the chat on "hello, do you have maids by the hour?" without a word.
-    ...(testDriver.supervisor ? {} : { next_step: "This person is waiting for an answer. Write him a reply before complete_task. Silence is allowed only if the owner himself wrote to him in the last 15 minutes, if his message is just a reaction or thanks after a finished matter, or if he is not a customer." }) };
+    ...(testDriver.supervisor ? {} : { next_step: "This person is waiting for an answer. Write him a reply before complete_task. Silence is allowed only if the owner himself wrote to him after your last message, if his message is just a reaction or thanks after a finished matter, or if he is not a customer." }) };
 }
 
 // ---------- Prices ----------
