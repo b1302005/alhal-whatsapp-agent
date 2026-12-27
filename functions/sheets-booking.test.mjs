@@ -201,7 +201,7 @@ assert.equal(sends[0].template.name, "driver_booking");
 assert.equal(sends[1].template.name, "driver_booking_buttons");
 assert.equal(sends[1].template.components[0].parameters[8].text, lastRow().BotBookingID.slice(-4), "booking code in the driver message");
 assert.deepEqual(sends[1].template.components.slice(1).map((c) => c.parameters[0].payload.split(":")[0]), ["dropped_off", "finished", "extended"]);
-assert.deepEqual(sends[0].template.components[0].parameters.map((p) => p.text), ["Sat 19/12/2026 1:00 pm", "ANA", "البطين", "-", "4", "35 AED", "No", "+971521000000"]);
+assert.deepEqual(sends[0].template.components[0].parameters.map((p) => p.text), ["Sat 19/12/2026 1:00 pm - leave at 12:00 pm", "ANA", "البطين", "-", "4", "35 AED", "No", "+971521000000"]);
 assert.equal(lastRow().Notes, "أُرسل للسواق");
 
 // template not approved yet -> plain text fallback
@@ -783,6 +783,7 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   const O = "971521000301", op = await call(booking({ date: "2026-12-22", time: "10:00", hours: 4, notes: "الساعات مفتوحة، قال 5 أو 6" }), from(O));
   assert.equal(op.ok, true); assert.equal(op.hours, "open"); assert.equal(op.total_aed, undefined); assert.match(op.next_step, /no total/);
   assert.ok(sends.some((x) => x.to === DRIVER && /Hours: Open time/.test(JSON.stringify(x))), "driver told open time");
+  assert.ok(sends.some((x) => x.to === DRIVER && /10:00 am - leave at 9:30 am|leave NOW/.test(JSON.stringify(x))), "driver told when to leave");
   tabs.Schedule.push(["O1", "22/12/2026", "10:00 am", "4", "W1", "Confirmed", "MBZ", "CUS301", "", "10:00 am"]);
   assert.equal((await call({ action: "lookup_customer" }, from(O))).upcoming_bookings[0].hours, "open");
   now = NOW(22, 13, 40); assert.deepEqual((await call({ action: "driver_followup" })).ending || [], []);

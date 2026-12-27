@@ -219,8 +219,8 @@ const openHours = (r) => /الساعات (مفتوحة|ما تحددت)|open (ho
 function ownBookings(tabs, phone, customer, now, came = {}, ends = {}) {
   const names = new Map(records(tabs.Workers || []).map((w) => [w.WorkerID.toUpperCase(), w.ShortName]));
   const list = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => names.get(x.toUpperCase()) || x);
-  // When the driver sets off: the time in the owner's sheet, else 45 minutes before the booking.
-  const leaves = (r, start) => { const t = sheetTime(r.DepartureTime); return isNaN(t) ? start - 45 : parseDate(r.BookingDate) + t; };
+  // When the driver sets off: the time in the owner's sheet, else half an hour before in MBZ and 45 minutes elsewhere (rounds leave then).
+  const leaves = (r, start) => { const t = sheetTime(r.DepartureTime); return isNaN(t) ? leaveAt(start, r.Area, 45) : parseDate(r.BookingDate) + t; };
   const row = (r, workers, count, status) => ({ start: parseDate(r.BookingDate) + parseTime(r.BookingTime), leaves: leaves(r, parseDate(r.BookingDate) + parseTime(r.BookingTime)), hours: openHours(r) ? 0 : Number(r.Hours) || 0, workers: list(workers), count: Number(count) || 0, area: r.Area, status, arrivedAt: parseDate(r.BookingDate) + sheetTime(r.WorkStart) });
   const id = customer && customer.CustomerID;
   const owner = records(tabs.Schedule || []).filter((r) => id && r.CustomerID === id && !cancelled(r.BookingStatus)).map((r) => row(r, r.WorkerIDs, 0, r.BookingStatus || "Confirmed"));
@@ -380,6 +380,8 @@ const quiet = (now) => now % DAY >= QUIET[0] || now % DAY < QUIET[1];
 // Settings TestWhatsApp: numbers whose bookings are tests (Status Test: no driver message, no worker held).
 const isTest = (cfg, phone) => !!phone && String(cfg.TestWhatsApp || "").split(/[\s,;]+/).map(normPhone).includes(phone);
 
+// When the driver sets off (owner, 27/12): half an hour before inside MBZ, an hour before elsewhere.
+const leaveAt = (start, area, far = 60) => start - (inMBZ(area) ? 30 : far);
 const inMBZ = (area) => /بن زايد|\bmbz\b|moham+ed bin zayed/i.test(area || "");
 // Minutes between two bookings of the same worker, by where they are.
 function gapMin(a, b, far = []) {
@@ -743,8 +745,9 @@ async function sendWA(env, to, tpl, params, text) {
 
 const DRIVER_LABELS = ["Date and time", "Worker", "Area and house", "Location", "Hours", "Hourly rate", "Cleaning tools", "Customer phone"];
 function driverParams(v) {
+  const start = parseDate(v.BookingDate) + parseTime(v.BookingTime), leave = leaveAt(start, v.Area);
   return [
-    fmtDateTime(parseDate(v.BookingDate) + parseTime(v.BookingTime)),
+    `${fmtDateTime(start)} - ${leave <= nowMin() ? "leave NOW" : `leave at ${fmtTime(leave)}`}`,
     v.AssignedWorker,
     [v.Area, v.HouseNumber && `house ${v.HouseNumber}`].filter(Boolean).join(", "),
     v.LocationLink,
