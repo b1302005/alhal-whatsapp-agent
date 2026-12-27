@@ -212,7 +212,10 @@ function findCustomer(rows, phone) {
 function ownBookings(tabs, phone, customer, now) {
   const names = new Map(records(tabs.Workers || []).map((w) => [w.WorkerID.toUpperCase(), w.ShortName]));
   const list = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => names.get(x.toUpperCase()) || x);
-  const row = (r, workers, count, status) => ({ start: parseDate(r.BookingDate) + parseTime(r.BookingTime), hours: Number(r.Hours) || 0, workers: list(workers), count: Number(count) || 0, area: r.Area, status });
+  // When the driver sets off: the time in the owner's sheet, else 45 minutes before the booking.
+  const leaves = (r, start) => { const v = String(r.DepartureTime || ""), t = /^0?\.\d+$/.test(v) ? Math.round(Number(v) * DAY) : parseTime(v); // the sheet may show it as a fraction of the day
+    return isNaN(t) ? start - 45 : parseDate(r.BookingDate) + t; };
+  const row = (r, workers, count, status) => ({ start: parseDate(r.BookingDate) + parseTime(r.BookingTime), leaves: leaves(r, parseDate(r.BookingDate) + parseTime(r.BookingTime)), hours: Number(r.Hours) || 0, workers: list(workers), count: Number(count) || 0, area: r.Area, status });
   const id = customer && customer.CustomerID;
   const owner = records(tabs.Schedule || []).filter((r) => id && r.CustomerID === id && !cancelled(r.BookingStatus)).map((r) => row(r, r.WorkerIDs, 0, r.BookingStatus || "Confirmed"));
   const bot = mine(tabs.BotBookings || [], phone).map((r) => row(r, r.AssignedWorker, r.WorkersCount, r.Status));
@@ -221,7 +224,7 @@ function ownBookings(tabs, phone, customer, now) {
     .filter((b) => !isNaN(b.start) && (b.hours ? b.start + b.hours * 60 : dayOf(b.start) + DAY) >= now && !/complete/i.test(b.status))
     .sort((a, b) => a.start - b.start);
 }
-const showBooking = (b) => ({ when: fmtDateTime(b.start), hours: b.hours || "open", workers: b.workers, workers_count: b.workers.length || b.count || undefined, area: b.area, status: b.status });
+const showBooking = (b) => ({ driver_leaves: fmtTime(b.leaves), driver_left: nowMin() >= b.leaves, when: fmtDateTime(b.start), hours: b.hours || "open", workers: b.workers, workers_count: b.workers.length || b.count || undefined, area: b.area, status: b.status });
 
 async function lookupCustomer(body, env) {
   const token = await googleToken(env.GOOGLE_SA_JSON);

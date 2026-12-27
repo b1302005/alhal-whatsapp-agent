@@ -30,7 +30,7 @@ const freshTabs = () => ({
   Workers: [["WorkerID", "ShortName"], ["W1", "ANA"], ["W2", "BEA"], ["W3", "CARA"]],
   Availability: [["WorkerID", "ShortName", "WhatsApp", "Available", "Until"], ["W1", "ANA", "971500000001", "TRUE"], ["W2", "BEA", "971500000002", "TRUE"], ["", "", "", "FALSE"]],
   Leave: [["WorkerID", "StartDate", "EndDate", "Status"]],
-  Schedule: [["BookingID", "BookingDate", "BookingTime", "Hours", "WorkerIDs", "BookingStatus", "Area", "CustomerID"]],
+  Schedule: [["BookingID", "BookingDate", "BookingTime", "Hours", "WorkerIDs", "BookingStatus", "Area", "CustomerID", "DepartureTime"]],
   BotBookings: [BB_HEADER],
 });
 let tabs = freshTabs();
@@ -715,8 +715,16 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   tabs.Customers.push(H.map((h) => ({ CustomerID: "CUS012", Phone: "971521000020" }[h] || "")));
   tabs.Schedule.push(["BK-X", "22/12/2026", "10:00 am", "", "W1", "Confirmed", "الشوامخ", "CUS012"], ["BK-Y", "22/12/2026", "11:00 am", "4", "W2", "Confirmed", "MBZ", "CUS002"], ["BK-Z", "19/12/2026", "10:00 am", "4", "W2", "Confirmed", "x", "CUS012"]);
   const own = await call({ action: "lookup_customer" }, from("971521000020"));
-  assert.deepEqual(own.upcoming_bookings, [{ when: "Tue 22/12/2026 10:00 am", hours: "open", workers: ["ANA"], area: "الشوامخ", status: "Confirmed" }].map((b) => ({ ...b, workers_count: 1 })));
+  assert.deepEqual(own.upcoming_bookings, [{ when: "Tue 22/12/2026 10:00 am", hours: "open", workers: ["ANA"], area: "الشوامخ", status: "Confirmed", driver_leaves: "9:15 am", driver_left: false }].map((b) => ({ ...b, workers_count: 1 })));
   assert.equal((await call({ action: "lookup_customer" }, from("971521000021"))).upcoming_bookings, undefined, "a stranger sees nobody's booking");
+  const was = now;
+  now = NOW(22, 9, 20);
+  assert.equal((await call({ action: "lookup_customer" }, from("971521000020"))).upcoming_bookings[0].driver_left, true, "45 minutes before when the sheet has no time");
+  tabs.Schedule.find((x) => x[0] === "BK-X")[8] = "09:30 am";
+  assert.equal((await call({ action: "lookup_customer" }, from("971521000020"))).upcoming_bookings[0].driver_left, false, "the owner's own time wins");
+  tabs.Schedule.find((x) => x[0] === "BK-X")[8] = "0.3854166667";
+  assert.equal((await call({ action: "lookup_customer" }, from("971521000020"))).upcoming_bookings[0].driver_leaves, "9:15 am", "fraction of a day");
+  now = was;
   const again = booking({ date: "2026-12-22", time: "15:00", workers_count: 1, extra_booking: undefined });
   assert.equal((await call(again, from("971521000020"))).error, "already_booked");
   assert.equal((await call({ ...again, extra_booking: true }, from("971521000020"))).ok, true);

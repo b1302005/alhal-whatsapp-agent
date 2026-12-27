@@ -54,9 +54,9 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
   4. تجربة كل الحالات من رقم التجربة، وبعدها رسالة لمحبوب.
 
 ## حالة النشر (27/12، 9:30 الصبح)
-- **حي في Kapso:** كود `functions/sheets-booking.js` (commit 620d043)، والبرومبت مع `customer-driver-prompt.md` و`driver-prompt.md` و`live-memory-prompt.md`، والأدوات الثمان (save_booking فيها ad_price وextra_booking)، ومشغل حضور أشلي.
+- **حي في Kapso:** كود `functions/sheets-booking.js` (آخر commit على الفرع)، والبرومبت مع `customer-driver-prompt.md` و`driver-prompt.md` و`live-memory-prompt.md`، والأدوات الثمان (save_booking فيها ad_price وextra_booking)، ومشغل حضور أشلي.
 - **مب حي:** DriverConfirm = off، أعمدة متابعة السايق في BotBookings، القوالب، driver_followup.
-- lookup_customer يرجع `upcoming_bookings`: من Schedule (بالعمود H = CustomerID، من معادلة IMPORTRANGE في A2) ومن BotBookings بالرقم. save_booking يرفض `already_booked` لنفس اليوم إلا مع extra_booking=true.
+- lookup_customer يرجع `upcoming_bookings`: من Schedule (H = CustomerID، I = DepartureTime ككسر من اليوم، من معادلة IMPORTRANGE في A2) مع driver_left ومن BotBookings بالرقم. save_booking يرفض `already_booked` لنفس اليوم إلا مع extra_booking=true.
 - المحادثة الشغالة في Kapso تظل على البرومبت اللي بدت فيه. لتحديثها: Workflow → View details → Jump to node (start) → Resume. ما يرسل شي للزبون.
 - مهمة كلاود كل ساعة صارت تتخطى Pending.
 
