@@ -158,7 +158,8 @@ assert.equal(appends().length, 0);
 
 // ---- save: confirmed, worker assigned (usual worker first), unpaid, discount noted, driver waits for the nightly run
 let r = await call(booking({ price_area: "Bani Yas", hourly_price: 40, hours: 2, with_tools: true, address: "فلة 3", location_link: "https://maps.google.com/?q=1,2" }), from("971555542215"));
-assert.deepEqual(r, { ok: true, status: "Confirmed", total_aed: 40 * 2 + 30 + 50, delivery_aed: 30, tools_aed: 50, assigned_workers: ["CARA"], payment_accounts: { BankMaryahIBAN: "AE29", BankADIBAccount: "2592" }, driver: "scheduled", owner_copy: "sent" });
+assert.deepEqual(r, { ok: true, status: "Confirmed", total_aed: 40 * 2 + 30 + 50, delivery_aed: 30, tools_aed: 50, assigned_workers: ["CARA"], payment_accounts: { BankMaryahIBAN: "AE29", BankADIBAccount: "2592" }, driver: "scheduled", owner_copy: "sent", next_step: r.next_step });
+assert.match(r.next_step, /confirmation message now/);
 let row = lastRow();
 assert.ok(row.BotBookingID.startsWith("WA-"));
 assert.match(row.CreatedAt, /^19\/12\/2026 10:00$/);
