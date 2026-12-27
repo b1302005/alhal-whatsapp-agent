@@ -59,6 +59,8 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 - lookup_customer يرجع `upcoming_bookings`: من Schedule (H = CustomerID، I = DepartureTime ككسر من اليوم، من معادلة IMPORTRANGE في A2) مع driver_left ومن BotBookings بالرقم. save_booking يرفض `already_booked` لنفس اليوم إلا مع extra_booking=true.
 - المحادثة الشغالة في Kapso تظل على البرومبت اللي بدت فيه. لتحديثها: Workflow → View details → Jump to node (start) → Resume. ما يرسل شي للزبون.
 - مهمة كلاود كل ساعة صارت تتخطى Pending.
+- **BotNote:** أي رقم مكتوب فيه ينقبل كسعر خاص. لا تكتب فيه أرقام ثانية (وقت، ساعات)، اكتبها بالحروف.
+- handoff_to_human ممنوع مع الزباين (27/12): كان يوقف البوت عندهم للأبد. notify_owner بداله.
 
 ## التأكد من السايق (27/12، الكود حي، والتشغيل موقوف: DriverConfirm=off)
 طلب المالك: البوت يكلم محبوب بداله قبل ما يأكد، لأن العاملة ممكن تغيب أو تداوم نص يوم.
