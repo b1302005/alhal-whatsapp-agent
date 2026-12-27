@@ -55,7 +55,7 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 
 ## حالة النشر (27/12، 9:30 الصبح)
 - **حي في Kapso:** كود `functions/sheets-booking.js` (آخر commit على الفرع)، والبرومبت مع `customer-driver-prompt.md` و`driver-prompt.md` و`live-memory-prompt.md`، والأدوات الثمان (save_booking فيها ad_price وextra_booking)، ومشغل حضور أشلي.
-- **مب حي:** DriverConfirm = off، أعمدة متابعة السايق في BotBookings، القوالب، driver_followup.
+- **مب حي:** أعمدة متابعة السايق في BotBookings، القوالب، driver_followup.
 - lookup_customer يرجع `upcoming_bookings`: من Schedule (H = CustomerID، I = DepartureTime ككسر من اليوم، من معادلة IMPORTRANGE في A2) مع driver_left ومن BotBookings بالرقم. save_booking يرفض `already_booked` لنفس اليوم إلا مع extra_booking=true.
 - المحادثة الشغالة في Kapso تظل على البرومبت اللي بدت فيه، وما تشوف رسايل بدر. **Jump to node + Resume ما يحدثها** (تأكدت 27/12). الحل: Close conversation في الـ Inbox، والرسالة الجاية تبدا run جديد. ما يرسل شي للزبون.
 - مهمة كلاود كل ساعة صارت تتخطى Pending.
@@ -69,9 +69,11 @@ Agent واتساب يرد 24/7 بلغة الزبون، يعطي الأسعار،
 - **صورة آشلي 11:05 ما تحولت (27/12):** الموديل سكت بدون driver_update. lookup_customer للسايق يرجع next_step يلزمه.
 - **السكوت (27/12 12:24):** قاعدة complete_task خلت البوت يسكت عن «مرحبا» و«في خدم بالساعه». الحين الرد لازم، والسكوت في 3 حالات بس (live-memory-prompt.md)، وlookup_customer يرجع next_step يذكره.
 - **تسريب الكلام الداخلي (27/12 12:37):** الموديل كتب لزبونة «I'll stay silent». الحل: أداة تاسعة `stay_silent` (stay-silent-tool.json) والسبب في reason. وضع tool_only ما يشتغل مع claude-sonnet-5-5. إذا تكرر: Decide node بدالة قبل الـ agent. extend يرجع total_aed.
+- **البوابة (27/12 العصر):** Start → Decision (دالة save-booking، `gate()`) → AI Agent. `silent` بدون وصلة. يسكت 60 دقيقة بعد آخر رسالة من بدر (origin=business_app)، وعن الشكر والتفاعلات. أي خطأ = reply. الرجوع للقديم: اربط Start بالـ AI Agent على طول. اللوكيشن اللي يطرشه الزبون يروح للسايق من `passLocation`، حتى لو البوت ساكت.
+- **رصيد Kapso:** 3.90$ يوم 27/12 العصر. إذا وصل صفر البوت يوقف. الدفع على بدر بس.
 - handoff_to_human ممنوع مع الزباين (27/12): كان يوقف البوت عندهم للأبد. notify_owner بداله.
 
-## التأكد من السايق (27/12، الكود حي، والتشغيل موقوف: DriverConfirm=off)
+## التأكد من السايق (27/12، حي: DriverConfirm=all من 3:10 العصر، طلب بدر)
 طلب المالك: البوت يكلم محبوب بداله قبل ما يأكد، لأن العاملة ممكن تغيب أو تداوم نص يوم.
 - Settings `DriverConfirm`: off (الافتراضي) | today | all. مع today: حجوزات اليوم، وأي حجز يبدأ الساعة 5 العصر أو بعدها في أي يوم (`DriverConfirmFrom`، الافتراضي 17:00، طلب المالك 27/12). الحجز ينكتب `Pending` ويمسك العاملة، وينرسل للسايق Accept / Not available. بعد رده الـ function نفسها ترسل للزبون التأكيد والحسابات أو الاعتذار. لغة الزبون محفوظة في KV `lang:<id>`.
 - السايق يقدر يكتب أسامي ثانية. إذا الزبون طالب عاملة بالاسم والسايق عطى غيرها، ما ينتأكد: ينسأل الزبون.
