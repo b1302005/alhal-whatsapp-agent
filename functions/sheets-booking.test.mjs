@@ -30,7 +30,7 @@ const freshTabs = () => ({
   Workers: [["WorkerID", "ShortName"], ["W1", "ANA"], ["W2", "BEA"], ["W3", "CARA"]],
   Availability: [["WorkerID", "ShortName", "WhatsApp", "Available", "Until"], ["W1", "ANA", "971500000001", "TRUE"], ["W2", "BEA", "971500000002", "TRUE"], ["", "", "", "FALSE"]],
   Leave: [["WorkerID", "StartDate", "EndDate", "Status"]],
-  Schedule: [["BookingID", "BookingDate", "BookingTime", "Hours", "WorkerIDs", "BookingStatus", "Area"]],
+  Schedule: [["BookingID", "BookingDate", "BookingTime", "Hours", "WorkerIDs", "BookingStatus", "Area", "CustomerID"]],
   BotBookings: [BB_HEADER],
 });
 let tabs = freshTabs();
@@ -77,7 +77,7 @@ const call = async (input, extra = {}) => (await mod.handler(new Request("https:
 const from = (phone) => ({ execution_context: { context: { phone_number: phone } } });
 const appends = () => calls.filter((c) => c.url.includes(":append"));
 const lastRow = () => Object.fromEntries(BB_HEADER.map((h, i) => [h, tabs.BotBookings.at(-1)[i]]));
-const booking = (over = {}) => ({ date: "2026-12-20", time: "10:00", workers_count: 1, hours: 4, hourly_price: 45, price_area: "Other Abu Dhabi areas", area: "البطين", ...over });
+const booking = (over = {}) => ({ date: "2026-12-20", time: "10:00", workers_count: 1, hours: 4, hourly_price: 45, price_area: "Other Abu Dhabi areas", area: "البطين", extra_booking: true, ...over });
 
 // ---- money: owner's examples; delivery once per booking when hours x workers < StandardHours
 const P = { standardHours: 4, deliveryFee: 30, toolsFee: 50 };
@@ -709,6 +709,18 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   assert.match((await bk("971521000011", 30, { ad_price: true })).details[0], /must be 40/);
   now = NOW(20, 16, 30);
   assert.equal((await call(booking({ time: "17:30", price_area: "Mohamed Bin Zayed City", hourly_price: 40, workers_count: 1 }), from("971521000013"))).error, "invalid_input", "same-day price still wins");
+
+  // the sender's own bookings: the owner's row is found by CustomerID and is not booked twice
+  start("off");
+  tabs.Customers.push(H.map((h) => ({ CustomerID: "CUS012", Phone: "971521000020" }[h] || "")));
+  tabs.Schedule.push(["BK-X", "22/12/2026", "10:00 am", "", "W1", "Confirmed", "الشوامخ", "CUS012"], ["BK-Y", "22/12/2026", "11:00 am", "4", "W2", "Confirmed", "MBZ", "CUS002"], ["BK-Z", "19/12/2026", "10:00 am", "4", "W2", "Confirmed", "x", "CUS012"]);
+  const own = await call({ action: "lookup_customer" }, from("971521000020"));
+  assert.deepEqual(own.upcoming_bookings, [{ when: "Tue 22/12/2026 10:00 am", hours: "open", workers: ["ANA"], area: "الشوامخ", status: "Confirmed" }].map((b) => ({ ...b, workers_count: 1 })));
+  assert.equal((await call({ action: "lookup_customer" }, from("971521000021"))).upcoming_bookings, undefined, "a stranger sees nobody's booking");
+  const again = booking({ date: "2026-12-22", time: "15:00", workers_count: 1, extra_booking: undefined });
+  assert.equal((await call(again, from("971521000020"))).error, "already_booked");
+  assert.equal((await call({ ...again, extra_booking: true }, from("971521000020"))).ok, true);
+  assert.equal((await call({ action: "lookup_customer" }, from("971521000020"))).upcoming_bookings.length, 2);
 
   // discounts switched off in the sheet
   const off = mod.loadPrices(PRICES.map((x) => (x[0] === "Discounts" ? ["Discounts", x[1], "none", ""] : x)));

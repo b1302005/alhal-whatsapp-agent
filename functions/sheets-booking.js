@@ -207,9 +207,25 @@ function findCustomer(rows, phone) {
   return records(rows).find((r) => normPhone(r.Phone) === phone || normPhone(r.WhatsApp) === phone) || null;
 }
 
+// The sender's own bookings from today on: the bot's (BotBookings, by phone) and the owner's (Schedule, by CustomerID).
+// The owner's row wins when both hold the same day and time, since he may have changed it.
+function ownBookings(tabs, phone, customer, now) {
+  const names = new Map(records(tabs.Workers || []).map((w) => [w.WorkerID.toUpperCase(), w.ShortName]));
+  const list = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => names.get(x.toUpperCase()) || x);
+  const row = (r, workers, count, status) => ({ start: parseDate(r.BookingDate) + parseTime(r.BookingTime), hours: Number(r.Hours) || 0, workers: list(workers), count: Number(count) || 0, area: r.Area, status });
+  const id = customer && customer.CustomerID;
+  const owner = records(tabs.Schedule || []).filter((r) => id && r.CustomerID === id && !cancelled(r.BookingStatus)).map((r) => row(r, r.WorkerIDs, 0, r.BookingStatus || "Confirmed"));
+  const bot = mine(tabs.BotBookings || [], phone).map((r) => row(r, r.AssignedWorker, r.WorkersCount, r.Status));
+  return [...owner, ...bot.filter((b) => !owner.some((o) => o.start === b.start))]
+    // Open hours: show it for the rest of the day.
+    .filter((b) => !isNaN(b.start) && (b.hours ? b.start + b.hours * 60 : dayOf(b.start) + DAY) >= now && !/complete/i.test(b.status))
+    .sort((a, b) => a.start - b.start);
+}
+const showBooking = (b) => ({ when: fmtDateTime(b.start), hours: b.hours || "open", workers: b.workers, workers_count: b.workers.length || b.count || undefined, area: b.area, status: b.status });
+
 async function lookupCustomer(body, env) {
   const token = await googleToken(env.GOOGLE_SA_JSON);
-  const tabs = await readTabs(token, ["Customers", "Prices", "Settings"]);
+  const tabs = await readTabs(token, ["Customers", "Prices", "Settings", "Workers", "Schedule", "BotBookings"]);
   const cfg = settingsOf(tabs.Settings);
   const phone = senderPhone(body);
   if (phone && phone === normPhone(cfg.DriverWhatsApp)) {
@@ -223,7 +239,8 @@ async function lookupCustomer(body, env) {
     ? { found: true, customer_name: c.FullName, address: c.Address, house_number: c.HouseNumber, location_link: c.LocationLink, bot_note: c.BotNote || "" }
     : { found: false };
   const testDriver = phone && phone === normPhone(cfg.TestDriverWhatsApp) ? { test_driver: true } : phone && phone === normPhone(cfg.SupervisorWhatsApp) ? { supervisor: true } : {};
-  return { ok: true, ...testDriver, ...customer, prices: prices.rules, payment_accounts: paymentAccounts(cfg) };
+  const bookings = ownBookings(tabs, phone, c, nowMin()).map(showBooking);
+  return { ok: true, ...testDriver, ...customer, ...(bookings.length ? { upcoming_bookings: bookings } : {}), prices: prices.rules, payment_accounts: paymentAccounts(cfg) };
 }
 
 // ---------- Prices ----------
@@ -501,6 +518,9 @@ async function saveBooking(input, body, env) {
   const prices = loadPrices(tabs.Prices, customer);
   const timeErr = timingError(slot, prices, now);
   if (timeErr) return { ok: false, error: timeErr };
+  // He already has a booking that day (often made by the owner himself): never write it a second time by mistake.
+  const sameDay = ownBookings(tabs, phone, customer, now).filter((b) => dayOf(b.start) === slot.day);
+  if (sameDay.length && input.extra_booking !== true) return { ok: false, error: "already_booked", bookings: sameDay.map(showBooking) };
 
   const sameDayLate = slot.day === dayOf(now) && now % DAY >= prices.sameDayFrom;
   const price = checkPrice(input, prices, { sameDayLate, botNote: customer && customer.BotNote });
