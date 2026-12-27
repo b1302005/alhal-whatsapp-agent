@@ -69,6 +69,10 @@ function mapLink(m) {
   return pair ? `https://maps.google.com/?q=${pair[1]},${pair[2]}` : "";
 }
 
+// Settings BotOff: customers the owner answers himself (his order, 27/12). Nothing automatic is sent to them; the driver still gets his jobs.
+const botOff = (cfg, phone) => String(cfg.BotOff || "").split(/[,،;\s]+/).filter(Boolean).map(normPhone).includes(normPhone(phone));
+let offCfg = {}; // the settings read by this request, for the senders below
+
 async function gate(body, env) {
   const go = (next_edge, why) => { console.log(`gate ${next_edge} ${why}`); return { next_edge, vars: {} }; };
   try {
@@ -79,6 +83,7 @@ async function gate(body, env) {
     const tabs = await readTabs(token, BOOKING_TABS);
     const cfg = settingsOf(tabs.Settings);
     if ([cfg.DriverWhatsApp, cfg.SupervisorWhatsApp, cfg.TestDriverWhatsApp].map(normPhone).includes(phone)) return go("reply", "staff");
+    if (botOff(cfg, phone)) return go("silent", "owner answers this customer himself");
     const out = (m) => /outbound/i.test(msgOf(m, "direction") || "");
     const last = all.filter(out).pop();
     const fresh = all.slice(last ? all.lastIndexOf(last) + 1 : 0).filter((m) => !out(m));
@@ -193,7 +198,9 @@ async function sheets(token, path, init = {}) {
 // One request for all tabs: { TabName: rows }
 async function readTabs(token, names) {
   const data = await sheets(token, `/values:batchGet?${names.map((n) => `ranges=${encodeURIComponent(n)}`).join("&")}`);
-  return Object.fromEntries(names.map((n, i) => [n, ((data.valueRanges || [])[i] || {}).values || []]));
+  const tabs = Object.fromEntries(names.map((n, i) => [n, ((data.valueRanges || [])[i] || {}).values || []]));
+  if (tabs.Settings) offCfg = settingsOf(tabs.Settings);
+  return tabs;
 }
 
 // rows -> [{ Header: "value", _row: sheet row number }]
@@ -933,6 +940,7 @@ const SAY = {
 const plainTime = (min) => fmtTime(min).replace(/ [ap]m$/, "").replace(/:00$/, ""); // as the owner writes it: 3, 5:30
 const arTime = (min) => fmtTime(min).replace(" am", " الصبح").replace(" pm", min % DAY < 15 * 60 ? " الظهر" : " المسا");
 async function tellCustomer(env, to, text) {
+  if (botOff(offCfg, to)) return "bot_off";
   if (!env.KAPSO_API_KEY || !to) return "not_configured";
   try {
     return (await waPost(env, to, { type: "text", text: { body: text } })).ok ? "sent" : "failed";
@@ -1417,6 +1425,7 @@ async function endAnswer(input, body, env) {
 
 // Uploads the picture first: with a plain link Meta accepts the message and may fail to fetch it later, unseen.
 async function sendPhoto(env, to, url, caption) {
+  if (botOff(offCfg, to)) return "bot_off";
   if (!env.KAPSO_API_KEY || !to) return "not_configured";
   try {
     const pic = await fetch(url);

@@ -570,6 +570,14 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
     assert.equal(sends.filter((x) => x.to === DRIVER && /24.5,54.57/.test(JSON.stringify(x))).length, 1);
     await gate(CUST, [own("طرش الموقع", 1), cu("Lat: 1.2345, Long: 2.3456", 0, { message_type: "location" })]);
     assert.equal(sends.filter((x) => x.to === DRIVER && /q=1.2345,2.3456/.test(JSON.stringify(x))).length, 1, "a pin the way Kapso writes it");
+    // BotOff: the owner answers this customer himself; the driver is still told
+    kv.clear(); start("today"); set("BotOff", `971520000000، ${CUST}`);
+    assert.equal(await gate(CUST, [cu("متى توصلون؟")]), "silent");
+    assert.equal(await gate(G, [cu("متى توصلون؟")]), "reply");
+    await call(booking({ time: "14:00" }), from(CUST));
+    await drv({ event: "accepted" });
+    assert.equal(sends.filter((x) => x.to === CUST).length, 0, "nothing automatic reaches him");
+    assert.ok(sends.some((x) => x.to === DRIVER));
   }
 
   // a later day is confirmed directly in today mode, and waits in all mode
