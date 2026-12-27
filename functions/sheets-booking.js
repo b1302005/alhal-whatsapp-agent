@@ -216,8 +216,8 @@ async function lookupCustomer(body, env) {
     await markSeen(env, phone);
     return { ok: true, role: "driver" };
   }
-  const prices = loadPrices(tabs.Prices);
   const c = findCustomer(tabs.Customers, phone);
+  const prices = loadPrices(tabs.Prices, c);
   // No CustomerID, status or PreferredWorker: the model only gets what it may use with this customer.
   const customer = c
     ? { found: true, customer_name: c.FullName, address: c.Address, house_number: c.HouseNumber, location_link: c.LocationLink, bot_note: c.BotNote || "" }
@@ -231,11 +231,28 @@ async function lookupCustomer(body, env) {
 const norm = (s) => String(s || "").trim().toLowerCase();
 const timeIn = (s) => parseTime((String(s).match(/\d{1,2}:\d{2}/) || [])[0]);
 
-function loadPrices(rows) {
-  const rules = rows.slice(1).filter((r) => r[0]).map(([rule, area = "", value = "", notes = ""]) => ({ rule, area, value, notes }));
+// New customers of MBZ pay the "HourlyRateNew" row (40 from 27/12/2026); customers up to its "from CUSnnnn" keep the old rate.
+// For a new customer the row simply replaces the area's normal rate, so the agent only ever sees one price.
+const cusNo = (id) => Number((String(id || "").match(/CUS0*(\d+)/i) || [])[1]);
+function rulesFor(rules, customer) {
+  const fresh = rules.filter((r) => r.rule === "HourlyRateNew");
+  const isNew = (r) => {
+    const from = cusNo(r.notes);
+    return from > 0 && !(customer && cusNo(customer.CustomerID) < from);
+  };
+  return rules.filter((r) => r.rule !== "HourlyRateNew").map((r) => {
+    const f = r.rule === "HourlyRate" && fresh.find((x) => norm(x.area) === norm(r.area) && isNew(x) && Number(x.value) > 0);
+    return f ? { ...r, value: f.value, notes: `AED per hour. ${AD_PRICE_NOTE} ${r.value}` } : r;
+  });
+}
+const AD_PRICE_NOTE = "Only if the customer says he saw our ad with the old price, this booking may be at";
+
+function loadPrices(rows, customer) {
+  const all = rows.slice(1).filter((r) => r[0]).map(([rule, area = "", value = "", notes = ""]) => ({ rule, area, value, notes }));
+  const rules = rulesFor(all, customer);
   const num = (r) => Number(String(r.value).trim());
   const one = (name) => num(rules.find((r) => r.rule === name) || {});
-  const hourly = rules.filter((r) => r.rule === "HourlyRate").map((r) => ({ area: r.area, rate: num(r) })).filter((r) => r.rate > 0);
+  const hourly = rules.filter((r) => r.rule === "HourlyRate").map((r) => ({ area: r.area, rate: num(r), adRate: r.notes.includes(AD_PRICE_NOTE) ? Number(r.notes.match(/(\d+)$/)[1]) : null })).filter((r) => r.rate > 0);
   const sameDay = hourly.find((r) => /same-day/i.test(r.area));
   const areaRates = hourly.filter((r) => r !== sameDay);
   const other = areaRates.find((r) => /other/i.test(r.area));
@@ -280,10 +297,11 @@ function checkPrice(input, prices, { sameDayLate, botNote }) {
   const min = floor ? floor.min : base;
   // A special price written in the customer's BotNote is honoured as-is.
   const special = rate > 0 && (String(botNote || "").match(/\d+/g) || []).map(Number).includes(rate);
-  if (!special && !(rate >= min && rate <= base)) {
+  const fromAd = !!(exact && exact.adRate && rate === exact.adRate && input.ad_price === true);
+  if (!special && !fromAd && !(rate >= min && rate <= base)) {
     return { error: `hourly_price for ${input.price_area} must be ${min === base ? base : `between ${min} and ${base}`}` };
   }
-  return { rate, base, special };
+  return { rate, base, special, fromAd };
 }
 
 // Delivery applies when worker-hours (hours x workers) are below StandardHours.
@@ -476,14 +494,14 @@ async function saveBooking(input, body, env) {
   if (slot.errors.length) return { ok: false, error: "invalid_input", details: slot.errors };
   const token = await googleToken(env.GOOGLE_SA_JSON);
   const tabs = await readTabs(token, BOOKING_TABS);
-  const prices = loadPrices(tabs.Prices);
   const cfg = settingsOf(tabs.Settings);
   const now = nowMin();
+  const phone = senderPhone(body);
+  const customer = findCustomer(tabs.Customers, phone);
+  const prices = loadPrices(tabs.Prices, customer);
   const timeErr = timingError(slot, prices, now);
   if (timeErr) return { ok: false, error: timeErr };
 
-  const phone = senderPhone(body);
-  const customer = findCustomer(tabs.Customers, phone);
   const sameDayLate = slot.day === dayOf(now) && now % DAY >= prices.sameDayFrom;
   const price = checkPrice(input, prices, { sameDayLate, botNote: customer && customer.BotNote });
   if (price.error) return { ok: false, error: "invalid_input", details: [price.error] };
@@ -504,7 +522,7 @@ async function saveBooking(input, body, env) {
     test ? "تجربة" : "",
     waitDriver && input.preferred_worker ? `الزبون طلب ${p.assigned[0]}` : "",
     delivery ? `توصيل ${delivery}` : "",
-    price.rate < price.base ? (price.special ? "سعر خاص" : "خصم") : "",
+    price.rate < price.base ? (price.special ? "سعر خاص" : price.fromAd ? "سعر الإعلان القديم" : "خصم") : "",
     input.address ? `العنوان: ${input.address}` : "",
     input.notes || "",
   ].filter(Boolean).join(" | ");

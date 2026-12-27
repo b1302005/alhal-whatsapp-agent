@@ -692,6 +692,24 @@ assert.ok(sends.every((s) => [DRIVER, OWNER].includes(s.to) && !workerPhones.has
   await call({ action: "driver_followup" });
   assert.deepEqual(sends.map((x) => x.to), ["971500000001"], "test mode never reaches the driver");
 
+  // MBZ: 40 for new customers, 35 for the ones before the change
+  start("off");
+  tabs.Prices.push(["HourlyRateNew", "Mohamed Bin Zayed City", "40", "New customers from CUS1838"]);
+  const H = tabs.Customers[0]; const cust = (id, ph) => tabs.Customers.push(H.map((h) => (h === "CustomerID" ? id : h === "Phone" || h === "WhatsApp" ? ph : "")));
+  cust("CUS1837", "971521000010"); cust("CUS1838", "971521000011");
+  const mbz = async (ph) => (await call({ action: "lookup_customer" }, from(ph))).prices.filter((x) => /Mohamed/.test(x.area)).map((x) => x.value);
+  assert.deepEqual([await mbz("971521000010"), await mbz("971521000011"), await mbz("971521000012")], [["35"], ["40"], ["40"]], "one MBZ price each");
+  const bk = (ph, price, more) => call(booking({ date: "2026-12-22", price_area: "Mohamed Bin Zayed City", hourly_price: price, workers_count: 1, ...more }), from(ph));
+  assert.match((await bk("971521000012", 35)).details[0], /must be 40/);
+  assert.equal((await bk("971521000012", 40)).ok, true);
+  assert.match((await bk("971521000010", 40)).details[0], /must be 35/);
+  assert.equal((await bk("971521000010", 35)).ok, true);
+  assert.equal((await bk("971521000011", 35, { ad_price: true })).ok, true, "saw the 140 ad");
+  assert.ok(tabs.BotBookings.at(-1).join("|").includes("سعر الإعلان القديم"));
+  assert.match((await bk("971521000011", 30, { ad_price: true })).details[0], /must be 40/);
+  now = NOW(20, 16, 30);
+  assert.equal((await call(booking({ time: "17:30", price_area: "Mohamed Bin Zayed City", hourly_price: 40, workers_count: 1 }), from("971521000013"))).error, "invalid_input", "same-day price still wins");
+
   // discounts switched off in the sheet
   const off = mod.loadPrices(PRICES.map((x) => (x[0] === "Discounts" ? ["Discounts", x[1], "none", ""] : x)));
   assert.deepEqual(off.floors, []);
